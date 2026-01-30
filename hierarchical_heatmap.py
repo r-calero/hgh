@@ -57,7 +57,7 @@ DEFAULT_FIGURE_CONFIG = {
     "label_mode": "center",  # "center" or "top"
     "label_orientation": "vertical",  # "vertical" or "horizontal"
     "y_ticklabel_standoff": 6,
-    "title_font_size": 24,
+    "title_font_size": 16,
     "x_tickfont_size": 11,
     "y_tickfont_size": 10,
     
@@ -651,6 +651,499 @@ def plot_hierarchical_heatmap(
 
 
 # ============================================================================
+# COMPARISON VISUALIZATION FUNCTION
+# ============================================================================
+
+def plot_hierarchical_heatmap_comparison(
+    evolution_matrices: List[pd.DataFrame],
+    ct_labels: List[str],
+    classification_df: pd.DataFrame,
+    title: str = "Hierarchical Heatmap Comparison",
+    *,
+    macro_level: str = "macro",
+    meso_level: str = "meso",
+    years: Optional[List[str]] = None,
+    filter_zero_rows: bool = True,
+    hide_empty_macros: bool = False,
+    macro_filter: Optional[List[str]] = None,
+    colorscales: Optional[List[str]] = None,
+    comparison_gap_px: int = 60,  # NEW: Gap between CT heatmaps
+    figure_kwargs: Optional[dict] = None,
+    output_html: Optional[Union[str, Path]] = None,
+    auto_open: bool = False,
+    return_figure: bool = True,
+) -> Optional[go.Figure]:
+    """
+    Create a comparison visualization with multiple evolution matrices side by side.
+    
+    This function displays N matrices (CT1, CT2, ..., CTN) horizontally next to each other,
+    sharing the same row labels on the left. Perfect for comparing different citation topics,
+    time periods, or normalization methods.
+    
+    Parameters
+    ----------
+    evolution_matrices : list of DataFrame
+        List of evolution matrices to compare. All must have the same index (meso topics)
+        and same columns (years). Values should be normalized to [0, 1] range.
+    ct_labels : list of str
+        Labels for each matrix (e.g., ["CT1", "CT2", "CT3"]). 
+        Must have same length as evolution_matrices.
+    classification_df : DataFrame
+        Hierarchy classification with at least macro_level and meso_level columns.
+    title : str, default "Hierarchical Heatmap Comparison"
+        Title for the visualization.
+    macro_level : str, default "macro"
+        Name of the macro (top-level) column in classification_df.
+    meso_level : str, default "meso"
+        Name of the meso (mid-level) column in classification_df.
+    years : list of str, optional
+        List of year labels for columns. If None, uses first matrix columns.
+    filter_zero_rows : bool, default True
+        Remove rows that are all zeros across ALL matrices.
+    hide_empty_macros : bool, default False
+        Hide macro topics where all meso rows are zero across ALL matrices.
+    macro_filter : list of str, optional
+        List of macro topics to include. If None or empty, includes all.
+    colorscales : list of str, optional
+        List of Plotly colorscale names. If None, uses defaults.
+    comparison_gap_px : int, default 60
+        Horizontal gap in pixels between CT heatmaps. Increase for more separation,
+        decrease for more compact layout.
+    figure_kwargs : dict, optional
+        Override default figure configuration parameters.
+        Note: 'auto_width' is disabled for comparison mode to ensure proper layout.
+    output_html : str or Path, optional
+        Path to save HTML file. If None, doesn't save.
+    auto_open : bool, default False
+        Open HTML file in browser after saving.
+    return_figure : bool, default True
+        Return the Plotly figure object.
+    
+    Returns
+    -------
+    Figure or None
+        Plotly figure object if return_figure=True, otherwise None.
+    
+    Examples
+    --------
+    >>> # Compare two citation topics
+    >>> ct1_matrix = pd.read_csv('ct1_matrix.csv', index_col=0)
+    >>> ct2_matrix = pd.read_csv('ct2_matrix.csv', index_col=0)
+    >>> 
+    >>> fig = plot_hierarchical_heatmap_comparison(
+    ...     evolution_matrices=[ct1_matrix, ct2_matrix],
+    ...     ct_labels=["CT1", "CT2"],
+    ...     classification_df=taxonomy_df,
+    ...     title="CT1 vs CT2 Comparison",
+    ...     output_html="comparison.html"
+    ... )
+    
+    >>> # Compare multiple normalizations
+    >>> matrices = [coverage_matrix, maxrow_matrix, hill_matrix]
+    >>> labels = ["Coverage", "Max Row", "Hill"]
+    >>> 
+    >>> fig = plot_hierarchical_heatmap_comparison(
+    ...     evolution_matrices=matrices,
+    ...     ct_labels=labels,
+    ...     classification_df=taxonomy_df,
+    ...     title="Normalization Comparison",
+    ...     output_html="norm_comparison.html"
+    ... )
+    """
+    # Validate inputs
+    if not evolution_matrices:
+        raise ValueError("evolution_matrices cannot be empty")
+    if len(evolution_matrices) != len(ct_labels):
+        raise ValueError(f"Number of matrices ({len(evolution_matrices)}) must match number of labels ({len(ct_labels)})")
+    
+    n_matrices = len(evolution_matrices)
+    
+    # Validate all matrices have same shape
+    first_shape = evolution_matrices[0].shape
+    for i, matrix in enumerate(evolution_matrices[1:], 1):
+        if matrix.shape != first_shape:
+            raise ValueError(
+                f"All matrices must have the same shape. "
+                f"Matrix 0: {first_shape}, Matrix {i}: {matrix.shape}"
+            )
+    
+    # Validate all matrices have same index and columns
+    first_index = evolution_matrices[0].index.tolist()
+    first_columns = evolution_matrices[0].columns.tolist()
+    for i, matrix in enumerate(evolution_matrices[1:], 1):
+        if matrix.index.tolist() != first_index:
+            raise ValueError(f"Matrix {i} has different index than matrix 0")
+        if matrix.columns.tolist() != first_columns:
+            raise ValueError(f"Matrix {i} has different columns than matrix 0")
+    
+    if classification_df.empty:
+        raise ValueError("classification_df is empty")
+    
+    # Prepare configuration
+    config = DEFAULT_FIGURE_CONFIG.copy()
+    if figure_kwargs:
+        config.update(figure_kwargs)
+    
+    # Disable auto_width for comparison mode - we need manual control
+    config['auto_width'] = False
+    
+    # Ensure square cells if only cell_height_px provided
+    if "cell_height_px" in config and "cell_width_px" not in config:
+        config["cell_width_px"] = config["cell_height_px"]
+    
+    # Prepare year labels
+    if years is None:
+        years = [str(col) for col in evolution_matrices[0].columns]
+    else:
+        years = [str(y) for y in years]
+    
+    # Initialize hierarchy mapper
+    mapper = HierarchyMapper(classification_df, macro_level, meso_level)
+    
+    # Get all macros and apply filter
+    all_macros = mapper.get_all_macros()
+    if macro_filter is None or len(macro_filter) == 0:
+        selected_macros = all_macros
+    else:
+        macro_filter_set = {str(m).strip() for m in macro_filter}
+        selected_macros = [m for m in all_macros if m in macro_filter_set]
+    
+    if not selected_macros:
+        raise ValueError("No macros selected after filtering")
+    
+    # Prepare colorscales (stable mapping)
+    scales = list(colorscales) if colorscales else list(DEFAULT_COLORSCALES)
+    if len(scales) < len(all_macros):
+        scales = (scales * ((len(all_macros) // len(scales)) + 1))[:len(all_macros)]
+    
+    macro_to_colorscale = {
+        macro: scales[idx % len(scales)] 
+        for idx, macro in enumerate(all_macros)
+    }
+    
+    # Calculate figure dimensions
+    n_cols = len(years)
+    cell_h = config.get("cell_height_px", 16)
+    cell_w = config.get("cell_width_px", cell_h)
+    
+    # For comparison: width = n_matrices * (n_cols * cell_w) + margins + gaps
+    matrix_width = n_cols * cell_w
+    total_matrix_width = n_matrices * matrix_width + (n_matrices - 1) * comparison_gap_px
+    
+    margin = config.get("margin", {})
+    fig_width = total_matrix_width + margin.get("l", 90) + margin.get("r", 235)
+    fig_width = int(max(config.get("min_width_px", 800), min(fig_width, config.get("max_width_px", 32000))))
+    
+    # Build the comparison figure
+    # We'll create subplots: n_macros rows × n_matrices columns
+    # Each macro gets one row, each CT gets one column
+    
+    # First, collect all data organized by macro
+    macro_data = {}  # macro -> list of (meso_labels, [z_matrix1, z_matrix2, ...])
+    
+    for macro in selected_macros:
+        mesos = mapper.get_mesos_for_macro(macro)
+        if not mesos:
+            continue
+        
+        # Get available mesos in all matrices
+        available_mesos = [m for m in mesos if m in evolution_matrices[0].index]
+        if not available_mesos:
+            continue
+        
+        # Extract data from all matrices
+        z_matrices = []
+        for matrix in evolution_matrices:
+            sub_matrix = matrix.loc[available_mesos, :].reindex(columns=years, fill_value=0.0)
+            
+            # Filter zero rows if requested (check across all matrices)
+            if filter_zero_rows:
+                # A row is kept if it's non-zero in at least one matrix
+                keep_mask = np.zeros(len(sub_matrix), dtype=bool)
+                for mat in evolution_matrices:
+                    mat_sub = mat.loc[available_mesos, :].reindex(columns=years, fill_value=0.0)
+                    keep_mask |= ~np.isclose(mat_sub.values.sum(axis=1), 0.0)
+                
+                sub_matrix = sub_matrix[keep_mask]
+                available_mesos = [m for m, keep in zip(available_mesos, keep_mask) if keep]
+            
+            if sub_matrix.empty:
+                z_matrices.append(None)
+            else:
+                z_matrices.append(sub_matrix)
+        
+        # Skip if all matrices are empty for this macro
+        if all(z is None for z in z_matrices):
+            if hide_empty_macros:
+                continue
+        
+        # Skip if no data at all
+        if not available_mesos:
+            if hide_empty_macros:
+                continue
+            else:
+                # Keep at least one dummy row
+                available_mesos = [mesos[0]] if mesos else []
+                z_matrices = [pd.DataFrame(0.0, index=available_mesos, columns=years) for _ in range(n_matrices)]
+        
+        macro_data[macro] = (available_mesos, z_matrices)
+    
+    if not macro_data:
+        raise RuntimeError("No data to display after filtering")
+    
+    n_macro_rows = len(macro_data)
+    
+    # Calculate row heights for subplots
+    row_heights = []
+    for macro in selected_macros:
+        if macro in macro_data:
+            mesos, _ = macro_data[macro]
+            row_heights.append(max(len(mesos), 1))
+    
+    row_heights_normalized = np.array(row_heights, dtype=float)
+    row_heights_normalized = (row_heights_normalized / row_heights_normalized.sum()).tolist()
+    
+    # Create subplots: n_macro_rows × n_matrices
+    fig = make_subplots(
+        rows=n_macro_rows,
+        cols=n_matrices,
+        shared_yaxes=True,
+        horizontal_spacing=comparison_gap_px / fig_width,  # Normalize to figure width
+        vertical_spacing=config.get("vertical_spacing", 0.0),
+        row_heights=row_heights_normalized,
+        subplot_titles=ct_labels,  # CT1, CT2, ... at the top
+        x_title="",
+        y_title="",
+    )
+    
+    # Adjust subplot title position and styling to avoid overlap
+    # The subplot_titles are added as annotations, so we modify them
+    for i, annotation in enumerate(fig.layout.annotations):
+        if i < n_matrices and annotation.text in ct_labels:
+            # Move CT labels significantly higher and make them smaller
+            annotation.update(
+                y=1.0,  # Position at very top
+                yanchor="bottom",  # Anchor from bottom
+                font=dict(
+                    size=max(14, config.get("title_font_size", 24) - 10),  # Much smaller
+                    family="Arial, sans-serif",
+                    color="#2c3e50",
+                    weight="normal"
+                ),
+                yshift=35  # More pixels upward (was 10)
+            )
+    
+    # Add heatmaps
+    row_idx = 1
+    for macro in selected_macros:
+        if macro not in macro_data:
+            continue
+        
+        mesos, z_matrices = macro_data[macro]
+        
+        # Reverse for top-to-bottom display
+        mesos_display = mesos[::-1]
+        
+        for col_idx, (ct_label, z_matrix) in enumerate(zip(ct_labels, z_matrices), 1):
+            if z_matrix is None or z_matrix.empty:
+                # Add empty heatmap
+                z_display = np.zeros((len(mesos_display), len(years)))
+            else:
+                z_display = z_matrix.values[::-1, :]
+            
+            # Sanitize
+            z_display = np.nan_to_num(z_display, nan=0.0, posinf=1.0, neginf=0.0)
+            z_display = np.clip(z_display, 0.0, 1.0)
+            
+            hovertemplate = (
+                f"<b>{ct_label}</b><br>"
+                "<b>%{x}</b><br>"
+                "<b>%{y}</b><br>"
+                "Value: %{z:.4f}<br>"
+                f"<extra>{macro}</extra>"
+            )
+            
+            # Show colorbar only on the last column
+            show_colorbar = (col_idx == n_matrices)
+            
+            fig.add_trace(
+                go.Heatmap(
+                    z=z_display,
+                    x=years,
+                    y=mesos_display,
+                    colorscale=macro_to_colorscale.get(macro, scales[0]),
+                    zmin=0.0,
+                    zmax=1.0,
+                    hovertemplate=hovertemplate,
+                    name=macro,
+                    showscale=show_colorbar,
+                    colorbar=dict(
+                        title="",
+                        thickness=config.get("colorbar_thickness", 12),
+                        x=1.02,
+                        len=0.8,
+                        outlinewidth=0,
+                    ) if show_colorbar else None,
+                ),
+                row=row_idx,
+                col=col_idx,
+            )
+        
+        row_idx += 1
+    
+    # Configure axes
+    # X axes: show ticks only on top row
+    for col in range(1, n_matrices + 1):
+        xaxis_kwargs = {"side": "top", "tickangle": 45}
+        if config.get("x_tickfont_size"):
+            xaxis_kwargs["tickfont"] = {"size": config["x_tickfont_size"]}
+        fig.update_xaxes(**xaxis_kwargs, row=1, col=col)
+        
+        # Hide x ticks for other rows
+        for row in range(2, n_macro_rows + 1):
+            fig.update_xaxes(showticklabels=False, row=row, col=col)
+    
+    # Y axes: show labels only on leftmost column
+    yaxis_kwargs = {
+        "ticklabelposition": "outside",
+        "ticks": "",
+    }
+    if config.get("y_ticklabel_standoff"):
+        yaxis_kwargs["ticklabelstandoff"] = config["y_ticklabel_standoff"]
+    if config.get("y_tickfont_size"):
+        yaxis_kwargs["tickfont"] = {"size": config["y_tickfont_size"]}
+    
+    for row in range(1, n_macro_rows + 1):
+        fig.update_yaxes(**yaxis_kwargs, row=row, col=1)
+        
+        # Hide y labels for other columns
+        for col in range(2, n_matrices + 1):
+            fig.update_yaxes(showticklabels=False, row=row, col=col)
+    
+    # Calculate height
+    total_rows = sum(row_heights)
+    overhead = margin.get("t", 130) + margin.get("b", 35) + 60
+    
+    # Add extra space for CT labels in comparison mode
+    ct_label_space = 40  # Extra pixels for CT labels
+    overhead += ct_label_space
+    
+    body = total_rows * cell_h + max(0, n_macro_rows - 1) * config.get("trace_gap_px", 6)
+    fig_height = overhead + body
+    fig_height = int(max(config.get("min_height_px", 500), min(fig_height, config.get("max_height_px", 32000))))
+    
+    # Update layout
+    def _wrap_text(text: str, width: int) -> str:
+        if width <= 0:
+            return text
+        words = text.split(" ")
+        lines, cur = [], ""
+        for w in words:
+            if not cur:
+                cur = w
+            elif len(cur) + 1 + len(w) <= width:
+                cur += " " + w
+            else:
+                lines.append(cur)
+                cur = w
+        if cur:
+            lines.append(cur)
+        return "<br>".join(lines)
+    
+    title_text = _wrap_text(title, config.get("title_wrap_chars", 70))
+    
+    fig.update_layout(
+        title=dict(
+            text=title_text,
+            x=0.5,
+            xanchor="center",
+            y=config.get("title_y", 0.99),
+            yanchor="top",
+            font=dict(size=config.get("title_font_size", 24)),
+            pad=dict(b=config.get("title_pad_b", 26)),
+        ),
+        title_automargin=True,
+        height=fig_height,
+        width=fig_width,
+        autosize=False,
+        margin=margin,
+    )
+    
+    # Position colorbars and add macro labels (on the right side)
+    label_orientation = config.get("label_orientation", "vertical")
+    
+    for idx, macro in enumerate([m for m in selected_macros if m in macro_data]):
+        row = idx + 1
+        
+        # Get the domain of the last column for this row (where colorbar is)
+        yaxis_name = f"yaxis{(row - 1) * n_matrices + n_matrices}" if row > 1 or n_matrices > 1 else "yaxis"
+        dom = getattr(fig.layout, yaxis_name).domain
+        y0, y1 = float(dom[0]), float(dom[1])
+        y_center = (y0 + y1) / 2.0
+        subplot_h = max(1e-9, (y1 - y0))
+        
+        # Update colorbar position
+        trace_idx = row * n_matrices - 1  # Last trace in this row
+        cb_len = min(subplot_h * 0.92, subplot_h * 0.98)
+        fig.data[trace_idx].update(
+            colorbar=dict(
+                y=y_center,
+                yanchor="middle",
+                len=cb_len,
+            )
+        )
+        
+        # Add macro label
+        if config.get("label_mode", "center") == "top":
+            y_label = y1 - min(0.02, subplot_h * 0.15)
+            yanchor = "top"
+        else:
+            y_label = y_center
+            yanchor = "middle"
+        
+        if label_orientation == "horizontal":
+            fig.add_annotation(
+                x=1.02,
+                y=y_label,
+                xref="paper",
+                yref="paper",
+                text=macro,
+                showarrow=False,
+                textangle=0,
+                xanchor="left",
+                yanchor=yanchor,
+                align="left",
+                xshift=config.get("colorbar_thickness", 12) + config.get("label_gap_px", 42),
+            )
+        else:
+            fig.add_annotation(
+                x=1.02,
+                y=y_label,
+                xref="paper",
+                yref="paper",
+                text=macro,
+                showarrow=False,
+                textangle=90,
+                xanchor="left",
+                yanchor=yanchor,
+                align="center",
+                xshift=config.get("colorbar_thickness", 12) + config.get("label_gap_px", 42),
+            )
+    
+    # Save HTML if requested
+    if output_html:
+        output_path = Path(output_html)
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        fig.write_html(
+            str(output_path), 
+            include_plotlyjs="cdn", 
+            auto_open=auto_open
+        )
+    
+    return fig if return_figure else None
+
+
+# ============================================================================
 # CONVENIENCE FUNCTIONS
 # ============================================================================
 
@@ -680,6 +1173,60 @@ def create_example_data():
     classification_df = pd.DataFrame(classification_data)
     
     return evolution_matrix, classification_df
+
+
+def create_comparison_example_data(n_matrices: int = 2):
+    """
+    Create example data for comparison visualization.
+    
+    Parameters
+    ----------
+    n_matrices : int
+        Number of matrices to generate (e.g., 2 for CT1 vs CT2)
+    
+    Returns
+    -------
+    tuple
+        (list of matrices, list of CT labels, classification_df)
+    
+    Examples
+    --------
+    >>> matrices, labels, taxonomy = create_comparison_example_data(n_matrices=3)
+    >>> fig = plot_hierarchical_heatmap_comparison(
+    ...     matrices, labels, taxonomy,
+    ...     title="CT1 vs CT2 vs CT3"
+    ... )
+    """
+    years = [str(y) for y in range(2015, 2025)]
+    mesos = [
+        "1.1 Cardiology", "1.2 Neurology", "1.3 Oncology",
+        "2.1 Quantum Physics", "2.2 Astrophysics",
+        "3.1 Economics", "3.2 Sociology",
+    ]
+    
+    # Generate n_matrices with different random patterns
+    matrices = []
+    for i in range(n_matrices):
+        np.random.seed(42 + i * 10)  # Different seed for each matrix
+        data = np.random.rand(len(mesos), len(years))
+        matrix = pd.DataFrame(data, index=mesos, columns=years)
+        matrices.append(matrix)
+    
+    # Labels
+    ct_labels = [f"CT{i+1}" for i in range(n_matrices)]
+    
+    # Classification
+    classification_data = {
+        "macro": [
+            "1 Clinical Sciences", "1 Clinical Sciences", "1 Clinical Sciences",
+            "2 Physics", "2 Physics",
+            "3 Social Sciences", "3 Social Sciences",
+        ],
+        "meso": mesos,
+    }
+    classification_df = pd.DataFrame(classification_data)
+    
+    return matrices, ct_labels, classification_df
 
 
 # ============================================================================
@@ -723,25 +1270,3 @@ def get_figure_for_dash(
         title=title,
         **kwargs
     )
-
-
-if __name__ == "__main__":
-    # Demo usage
-    print("Creating example visualization...")
-    
-    evolution_matrix, classification_df = create_example_data()
-    
-    fig = plot_hierarchical_heatmap(
-        evolution_matrix=evolution_matrix,
-        classification_df=classification_df,
-        title="Example Hierarchical Heatmap (2015-2024)",
-        macro_level="macro",
-        meso_level="meso",
-        filter_zero_rows=True,
-        hide_empty_macros=False,
-        output_html="example_heatmap.html",
-        auto_open=False,
-    )
-    
-    print("✓ Example saved to: example_heatmap.html")
-    print("✓ Figure object created successfully")
