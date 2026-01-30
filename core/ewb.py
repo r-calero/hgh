@@ -83,15 +83,41 @@ class EvolutionWorkbook:
             required = {self.topic_col, self.count_col, self.percent_col}
             missing = required - set(df.columns)
             if missing:
-                raise ValueError(f"Sheet '{sheet}' missing columns: {sorted(missing)}")
+                # Skip sheets that don't have required columns (might be metadata sheets)
+                continue
 
             df = df[[self.topic_col, self.count_col, self.percent_col]].copy()
 
+            # Classify sheets:
+            # - Impact: year_c (e.g., "2008_c")
+            # - Production: pure year (e.g., "2008")
+            # - Ignore: anything else (e.g., "2008_wc", "2008_cwc")
+            
             if sheet.endswith(self.impact_suffix):
+                # Impact sheet: remove suffix to get year
                 period = sheet[: -len(self.impact_suffix)]
                 self.impact[str(period)] = df
-            else:
+            elif self._is_pure_year(sheet):
+                # Production sheet: must be a pure year (no suffixes)
                 self.production[str(sheet)] = df
+            # else: ignore (e.g., "2008_wc", "2008_cwc", metadata sheets)
+
+    @staticmethod
+    def _is_pure_year(sheet_name: str) -> bool:
+        """
+        Check if sheet name is a pure year (e.g., "2008", "2015").
+        Returns False for sheets with suffixes like "2008_wc", "2008_cwc".
+        """
+        sheet_name = str(sheet_name).strip()
+        
+        # Must be 4 digits only (YYYY format)
+        if len(sheet_name) == 4 and sheet_name.isdigit():
+            year = int(sheet_name)
+            # Reasonable year range for research data
+            if 1900 <= year <= 2100:
+                return True
+        
+        return False
 
         if not self.production and not self.impact:
             raise ValueError(f"No valid sheets found in: {self.excel_path}")
