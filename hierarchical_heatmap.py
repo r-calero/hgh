@@ -55,6 +55,7 @@ DEFAULT_FIGURE_CONFIG = {
     
     # Labels and title
     "label_mode": "center",  # "center" or "top"
+    "label_orientation": "vertical",  # "vertical" or "horizontal"
     "y_ticklabel_standoff": 6,
     "title_font_size": 24,
     "x_tickfont_size": 11,
@@ -217,6 +218,10 @@ class StackedHeatmapBuilder:
         self.x_labels = list(x_labels)
         self.title = title
         self.traces = []
+        
+        # Validate label_orientation
+        if self.config.get("label_orientation", "vertical") not in {"vertical", "horizontal"}:
+            raise ValueError("label_orientation must be 'vertical' or 'horizontal'")
     
     def add_trace(
         self, 
@@ -418,20 +423,40 @@ class StackedHeatmapBuilder:
                 y_label = y_center
                 yanchor = "middle"
             
+            # Determine orientation
+            label_orientation = self.config.get("label_orientation", "vertical")
+            
             # Add label annotation
-            fig.add_annotation(
-                x=self.config["colorbar_x"],
-                y=y_label,
-                xref="paper",
-                yref="paper",
-                text=self.traces[idx]["name"],
-                showarrow=False,
-                textangle=90,
-                xanchor="left",
-                yanchor=yanchor,
-                align="center",
-                xshift=self.config["colorbar_thickness"] + self.config["label_gap_px"],
-            )
+            if label_orientation == "horizontal":
+                # Horizontal label (for small traces)
+                fig.add_annotation(
+                    x=self.config["colorbar_x"],
+                    y=y_label,
+                    xref="paper",
+                    yref="paper",
+                    text=self.traces[idx]["name"],
+                    showarrow=False,
+                    textangle=0,  # Horizontal
+                    xanchor="left",
+                    yanchor=yanchor,
+                    align="left",
+                    xshift=self.config["colorbar_thickness"] + self.config["label_gap_px"],
+                )
+            else:
+                # Vertical label (default)
+                fig.add_annotation(
+                    x=self.config["colorbar_x"],
+                    y=y_label,
+                    xref="paper",
+                    yref="paper",
+                    text=self.traces[idx]["name"],
+                    showarrow=False,
+                    textangle=90,  # Vertical
+                    xanchor="left",
+                    yanchor=yanchor,
+                    align="center",
+                    xshift=self.config["colorbar_thickness"] + self.config["label_gap_px"],
+                )
 
 
 # ============================================================================
@@ -482,7 +507,15 @@ def plot_hierarchical_heatmap(
     colorscales : list of str, optional
         List of Plotly colorscale names. If None, uses defaults.
     figure_kwargs : dict, optional
-        Override default figure configuration parameters.
+        Override default figure configuration parameters. Key options:
+        - 'cell_height_px': Cell height in pixels (default: 16)
+        - 'cell_width_px': Cell width in pixels (default: same as height)
+        - 'label_orientation': 'vertical' or 'horizontal' for macro labels (default: 'vertical')
+        - 'label_mode': 'center' or 'top' for label positioning (default: 'center')
+        - 'trace_gap_px': Gap between macro groups (default: 6)
+        - 'colorbar_thickness': Colorbar width (default: 12)
+        - 'margin': Dict with 'l', 'r', 't', 'b' margins
+        See DEFAULT_FIGURE_CONFIG for all options.
     output_html : str or Path, optional
         Path to save HTML file. If None, doesn't save.
     auto_open : bool, default False
@@ -497,11 +530,22 @@ def plot_hierarchical_heatmap(
     
     Examples
     --------
+    >>> # Basic usage
     >>> fig = plot_hierarchical_heatmap(
     ...     evolution_matrix=normalized_df,
     ...     classification_df=taxonomy_df,
     ...     title="Research Evolution 2015-2024",
     ...     macro_filter=["1 Clinical Sciences", "2 Physics"],
+    ...     output_html="output.html"
+    ... )
+    
+    >>> # With horizontal labels (useful when many zero rows are filtered)
+    >>> fig = plot_hierarchical_heatmap(
+    ...     evolution_matrix=normalized_df,
+    ...     classification_df=taxonomy_df,
+    ...     title="Compact View",
+    ...     filter_zero_rows=True,
+    ...     figure_kwargs={'label_orientation': 'horizontal'},
     ...     output_html="output.html"
     ... )
     """
@@ -685,31 +729,18 @@ if __name__ == "__main__":
     # Demo usage
     print("Creating example visualization...")
     
-    #evolution_matrix, classification_df = create_example_data()
-    evolution_matrix = pd.read_csv("./evolution_matrix.csv", index_col=0)
-    classification_df = pd.read_csv("./citation_topics.csv")
-
-    years = evolution_matrix.columns.tolist()
-    start_year = years[0]
-    end_year = years[-1]
-    title = f"Example Hierarchical Heatmap ({start_year}-{end_year})"
-
+    evolution_matrix, classification_df = create_example_data()
+    
     fig = plot_hierarchical_heatmap(
         evolution_matrix=evolution_matrix,
         classification_df=classification_df,
-        title=title,
+        title="Example Hierarchical Heatmap (2015-2024)",
         macro_level="macro",
         meso_level="meso",
         filter_zero_rows=True,
         hide_empty_macros=False,
-        output_html="example_heatmap_2.html",
+        output_html="example_heatmap.html",
         auto_open=False,
-        figure_kwargs={
-            'y_tickfont_size': 8,
-            'x_tickfont_size': 9,
-            'title_font_size': 14,
-            'colorbar_thickness': 10,
-        },
     )
     
     print("✓ Example saved to: example_heatmap.html")
