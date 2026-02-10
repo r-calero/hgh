@@ -34,7 +34,6 @@ pip-wheel-metadata/
 *.json
 *.xml
 *.xls
-*.xlsx
 *.pdf
 *.zip
 *.tar.gz
