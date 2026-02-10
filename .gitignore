@@ -29,3 +29,12 @@ pip-wheel-metadata/
 .installed.cfg
 *.egg
 *.log
+*.csv
+*.html
+*.json
+*.xml
+*.xls
+*.xlsx
+*.pdf
+*.zip
+*.tar.gz
