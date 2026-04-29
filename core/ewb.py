@@ -10,7 +10,7 @@ import pandas as pd
 Kind = Literal["production", "impact"]
 ValueField = Literal["count", "percent"]
 
-# Modos soportados (mantengo nombres que ya usas en CLI/main.py)
+# Modos soportados 
 NormMode = Literal[
     "auto",
     "max_row",          # N2: dentro de cada término, divide por su máximo en el período
