@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Dict, List, Optional, Sequence, Tuple, Union, Set
+from typing import Dict, List, Optional, Sequence, Set, Tuple, Union
 
 import pandas as pd
 
@@ -23,7 +23,7 @@ class HierarchyIndex:
     """
     Hierarchical index from a CSV with columns ordered left->right = top->bottom levels.
 
-    If `levels` is not provided, it auto-detects level columns from the CSV.
+    If ``levels`` is not provided, level columns are auto-detected from the CSV.
     """
 
     def __init__(
@@ -55,26 +55,28 @@ class HierarchyIndex:
         case_sensitive: bool = True,
         allow_duplicates_across_levels: bool = False,
         drop_empty: bool = True,
-        # --- NEW: autodetection controls ---
         autodetect: bool = True,
         exclude_columns: Optional[Sequence[str]] = None,
-        min_distinct_ratio: float = 0.01,  # avoid constant columns
-        max_distinct_ratio: float = 0.95,  # avoid "almost unique id" columns
-        min_non_null_ratio: float = 0.10,  # avoid very sparse columns
+        min_distinct_ratio: float = 0.01,
+        max_distinct_ratio: float = 0.95,
+        min_non_null_ratio: float = 0.10,
     ) -> "HierarchyIndex":
         """
         Load hierarchy from CSV with one column per level.
 
-        - If levels is given: uses it.
-        - Else, if autodetect=True: selects level columns automatically, left->right.
+        If ``levels`` is given it is used directly.
+        Otherwise, if ``autodetect=True``, level columns are selected automatically
+        from left to right.
         """
         csv_path = Path(csv_path)
         df = pd.read_csv(csv_path, sep=sep, encoding=encoding)
 
         if levels is None:
             if not autodetect:
-                raise ValueError("levels=None but autodetect=False. Provide levels=[...] or enable autodetect.")
-
+                raise ValueError(
+                    "levels=None but autodetect=False. "
+                    "Provide levels=[...] or enable autodetect."
+                )
             levels = cls._autodetect_levels(
                 df,
                 exclude_columns=exclude_columns,
@@ -90,7 +92,6 @@ class HierarchyIndex:
 
         df = df[levels].copy()
 
-        # Normalize
         for c in levels:
             df[c] = df[c].astype("string").str.strip()
 
@@ -115,14 +116,13 @@ class HierarchyIndex:
         min_non_null_ratio: float,
     ) -> List[str]:
         """
-        Heuristics to pick hierarchy columns from a CSV, preserving left->right order.
+        Heuristics to pick hierarchy columns from a CSV, preserving left-to-right order.
 
         Strategy:
-        - Start from all columns (in original order)
-        - Drop "obvious non-level" columns by name patterns (id, count, year, etc.)
+        - Drop columns whose names match common non-level patterns (id, count, year, etc.)
         - Keep columns that are sufficiently populated and not constant
-        - Exclude columns that are "almost unique" (often IDs)
-        - Require at least 2 columns remain
+        - Exclude columns that are almost unique (likely IDs)
+        - Require at least 2 columns to remain
         """
         n = len(df)
         if n == 0:
@@ -134,8 +134,6 @@ class HierarchyIndex:
             c = col.lower().strip()
             if c in exclude_set:
                 return True
-
-            # common non-hierarchy patterns
             bad_tokens = (
                 "id", "ids", "uuid", "pk", "key",
                 "count", "counts", "freq", "frequency",
@@ -145,7 +143,6 @@ class HierarchyIndex:
                 "issn", "isbn", "doi",
                 "url", "uri",
             )
-            # if column name contains these tokens, likely not a hierarchy label
             return any(tok in c for tok in bad_tokens)
 
         candidates: List[str] = []
@@ -164,17 +161,14 @@ class HierarchyIndex:
             distinct = int(s[non_null].nunique(dropna=True))
             distinct_ratio = distinct / max(nn, 1)
 
-            # too constant?
             if distinct_ratio < min_distinct_ratio:
                 continue
 
-            # too unique (often IDs)
             if distinct_ratio > max_distinct_ratio:
                 continue
 
             candidates.append(col)
 
-        # Fallback: if heuristics filtered too much, just take all object-like columns in order
         if len(candidates) < 2:
             obj_cols = []
             for col in df.columns:
@@ -192,7 +186,8 @@ class HierarchyIndex:
 
         return candidates
 
-    # ---------------- internal helpers ----------------
+    # ---- internal helpers ----
+
     def _norm(self, s: str) -> str:
         return s if self.case_sensitive else s.lower()
 
@@ -246,7 +241,8 @@ class HierarchyIndex:
                     f"Sample: {sample}"
                 )
 
-    # ---------------- Navigation API ----------------
+    # ---- navigation API ----
+
     def _assert_level(self, level: str) -> None:
         if level not in self.levels:
             raise ValueError(f"Unknown level '{level}'. Known: {self.levels}")
@@ -269,7 +265,7 @@ class HierarchyIndex:
 
         raise ValueError(
             f"Term '{term}' exists in multiple levels {sorted(set(lvls))}. "
-            f"Pass level=... to disambiguate."
+            "Pass level=... to disambiguate."
         )
 
     def children(self, term: str, *, level: Optional[str] = None) -> List[str]:
@@ -299,7 +295,7 @@ class HierarchyIndex:
 
     def descendants(self, term: str, *, level: str, to_level: str) -> List[str]:
         """
-        Return all descendants of (level, term) down to to_level (inclusive),
+        Return all descendants of (level, term) down to ``to_level`` inclusive,
         following the hierarchy levels order.
         """
         self._assert_level(level)
@@ -310,7 +306,6 @@ class HierarchyIndex:
         if end_i < start_i:
             raise ValueError("to_level must be deeper (to the right) than level")
 
-        # BFS over adjacent children level-by-level
         current: Set[Tuple[str, str]] = {(level, term)}
         for i in range(start_i, end_i):
             lvl = self.levels[i]
@@ -325,8 +320,8 @@ class HierarchyIndex:
 
         return sorted({t for (_lvl, t) in current})
 
+    # ---- convenience API ----
 
-    # ---------------- Convenience API (compatibility helpers) ----------------
     @classmethod
     def from_csv_auto(
         cls,
@@ -342,7 +337,7 @@ class HierarchyIndex:
         max_distinct_ratio: float = 0.95,
         min_non_null_ratio: float = 0.1,
     ) -> "HierarchyIndex":
-        """Alias de conveniencia: equivalente a from_csv(..., autodetect=True)."""
+        """Convenience alias: equivalent to from_csv(..., autodetect=True)."""
         return cls.from_csv(
             csv_path,
             levels=None,
@@ -359,7 +354,7 @@ class HierarchyIndex:
         )
 
     def has_term_at_level(self, term: str, level: str) -> bool:
-        """True si `term` existe exactamente en el `level` indicado."""
+        """Return True if ``term`` exists at exactly ``level``."""
         self._assert_level(level)
         term = str(term).strip()
         if not term:
@@ -368,25 +363,27 @@ class HierarchyIndex:
         if (level, term) in self._paths:
             return True
 
-        # Robustez básica si case_sensitive=False: buscar por normalización
         if not self.case_sensitive:
             tnorm = self._norm(term)
-            for (lvl, t), _paths in self._paths.items():
+            for (lvl, t) in self._paths:
                 if lvl == level and self._norm(t) == tnorm:
                     return True
         return False
 
     def terms_in_level(self, level: str, *, sort: str = "alpha") -> List[str]:
-        """Lista términos únicos que aparecen en un nivel."""
+        """Return unique terms that appear at a given level."""
         self._assert_level(level)
         terms = [t for (lvl, t) in self._paths.keys() if lvl == level]
-        terms = list(dict.fromkeys(terms))  # unique, stable
+        terms = list(dict.fromkeys(terms))  # unique, stable insertion order
         if sort == "none":
             return terms
         return sorted(set(terms))
 
     def list_children(self, parent: Optional[str], *, level: str) -> List[str]:
-        """Compat: si parent=None devuelve términos del nivel; si no, devuelve children(parent)."""
+        """
+        Compatibility helper: if ``parent`` is None return all terms at ``level``;
+        otherwise return children of ``parent``.
+        """
         self._assert_level(level)
         if parent is None:
             return self.terms_in_level(level)

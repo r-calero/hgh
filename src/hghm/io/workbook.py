@@ -10,15 +10,15 @@ import pandas as pd
 Kind = Literal["production", "impact"]
 ValueField = Literal["count", "percent"]
 
-# Modos soportados 
+# Supported normalization modes
 NormMode = Literal[
     "auto",
-    "max_row",          # N2: dentro de cada término, divide por su máximo en el período
-    "max_observed_row", # N2b: divide por el máximo número de micros observados (NEW)
-    "period_max",       # N2 (alternativa): dentro de cada año, divide por el máximo del año
-    "coverage",         # N1: impactados/posibles (requiere jerarquía >= 3 y target != leaf)
-    "hill",             # N3: Hill_q normalizado (requiere jerarquía >= 3 y target != leaf)
-    "impacted_max_row", # N4: (#impactados en año)/(max #impactados del período) por término
+    "max_row",           # N2: each term divided by its max across periods
+    "max_observed_row",  # N2b: divided by max number of observed micro-topics
+    "period_max",        # N2 alt: each period divided by its max
+    "coverage",          # N1: impacted/possible (requires depth>=3, target != leaf)
+    "hill",              # N3: normalized Hill number (requires depth>=3, target != leaf)
+    "impacted_max_row",  # N4: (#impacted in period) / (max #impacted in span) per term
 ]
 
 
@@ -31,15 +31,15 @@ class SheetBlock:
 
 class EvolutionWorkbook:
     """
-    Lee un Excel con pestañas por período:
-      - 'YYYY'   => producción
-      - 'YYYY_c' => impacto
+    Reads an Excel file with period-based sheets:
+      - 'YYYY'   -> production
+      - 'YYYY_c' -> impact
 
-    Cada pestaña debe tener columnas: topic, count, percent
+    Each sheet must have columns: topic, count, percent.
 
-    IMPORTANTE (retrocompatibilidad):
-      - expone wb.production y wb.impact (dict period->df)
-      - evolution_matrix() acepta hill_base y drop_all_zero_rows como en tu main.py
+    Backward-compatible attributes:
+      - wb.production: dict[period -> DataFrame]
+      - wb.impact:     dict[period -> DataFrame]
     """
 
     def __init__(
@@ -57,19 +57,16 @@ class EvolutionWorkbook:
         self.count_col = count_col
         self.percent_col = percent_col
 
-        # Retrocompatible: estos nombres los espera main.py
         self.production: Dict[str, pd.DataFrame] = {}
         self.impact: Dict[str, pd.DataFrame] = {}
 
         self._load()
 
-    # ------------------------------------------------------------
-    # Load / parse
-    # ------------------------------------------------------------
+    # ---- load / parse ----
 
     @staticmethod
     def _period_sort_key(p: str) -> Tuple[int, str]:
-        """Orden natural: si es numérico (año) lo ordena como entero, si no lexicográfico."""
+        """Natural sort: numeric periods sort as integers, others lexicographically."""
         try:
             return (0, f"{int(p):09d}")
         except Exception:
@@ -81,50 +78,27 @@ class EvolutionWorkbook:
             df = pd.read_excel(self.excel_path, sheet_name=sheet)
 
             required = {self.topic_col, self.count_col, self.percent_col}
-            missing = required - set(df.columns)
-            if missing:
-                # Skip sheets that don't have required columns (might be metadata sheets)
-                continue
+            if required - set(df.columns):
+                continue  # skip sheets missing required columns (e.g. metadata)
 
             df = df[[self.topic_col, self.count_col, self.percent_col]].copy()
 
-            # Classify sheets:
-            # - Impact: year_c (e.g., "2008_c")
-            # - Production: pure year (e.g., "2008")
-            # - Ignore: anything else (e.g., "2008_wc", "2008_cwc")
-            
             if sheet.endswith(self.impact_suffix):
-                # Impact sheet: remove suffix to get year
                 period = sheet[: -len(self.impact_suffix)]
                 self.impact[str(period)] = df
             elif self._is_pure_year(sheet):
-                # Production sheet: must be a pure year (no suffixes)
                 self.production[str(sheet)] = df
-            # else: ignore (e.g., "2008_wc", "2008_cwc", metadata sheets)
+            # ignore sheets with other suffixes (e.g. "2008_wc")
 
     @staticmethod
     def _is_pure_year(sheet_name: str) -> bool:
-        """
-        Check if sheet name is a pure year (e.g., "2008", "2015").
-        Returns False for sheets with suffixes like "2008_wc", "2008_cwc".
-        """
+        """Return True only for bare 4-digit year sheets (e.g. '2008', not '2008_wc')."""
         sheet_name = str(sheet_name).strip()
-        
-        # Must be 4 digits only (YYYY format)
         if len(sheet_name) == 4 and sheet_name.isdigit():
-            year = int(sheet_name)
-            # Reasonable year range for research data
-            if 1900 <= year <= 2100:
-                return True
-        
+            return 1900 <= int(sheet_name) <= 2100
         return False
 
-        if not self.production and not self.impact:
-            raise ValueError(f"No valid sheets found in: {self.excel_path}")
-
-    # ------------------------------------------------------------
-    # Iteration helpers
-    # ------------------------------------------------------------
+    # ---- iteration helpers ----
 
     def periods(self, kind: Kind) -> List[str]:
         d = self.production if kind == "production" else self.impact
@@ -135,9 +109,7 @@ class EvolutionWorkbook:
         for p in self.periods(kind):
             yield SheetBlock(period=p, kind=kind, df=d[p])
 
-    # ------------------------------------------------------------
-    # Evolution matrix (API que tu main.py espera)
-    # ------------------------------------------------------------
+    # ---- evolution matrix ----
 
     def evolution_matrix(
         self,
@@ -149,33 +121,32 @@ class EvolutionWorkbook:
         value_field: ValueField = "count",
         normalization_mode: NormMode = "auto",
         hill_q: float = 1.0,
-        hill_base: str = "possible",          # <- main.py lo pasa SIEMPRE
-        drop_all_zero_rows: bool = False,     # <- CHANGED: Default False to keep all rows
+        hill_base: str = "possible",
+        drop_all_zero_rows: bool = False,
     ) -> pd.DataFrame:
         """
-        Devuelve una matriz index=target_level_terms, columns=periods, values en [0,1].
+        Return a normalized matrix with shape (target_level_terms, periods),
+        values in [0, 1].
 
-        Requisitos del hierarchy (tu HierarchyIndex):
+        The ``hierarchy`` object must expose:
           - hierarchy.levels
-          - hierarchy.ancestors_map(term, level=...) -> dict[level->ancestor_term]
-          - hierarchy.descendants(term, level=..., to_level=...) -> set[leaf_terms]
+          - hierarchy.ancestors_map(term, level=...) -> dict[level -> ancestor_term]
+          - hierarchy.descendants(term, level=..., to_level=...) -> list[leaf_terms]
+          - hierarchy.terms_in_level(level, sort="none") -> list[str]  (ontology order)
         """
         blocks = list(self.iter_blocks(kind))
         if not blocks:
             raise ValueError(f"No sheets for kind='{kind}'")
 
         periods = self.periods(kind)
-
         depth = len(getattr(hierarchy, "levels", ()))
+
         if normalization_mode == "auto":
             normalization_mode = "max_row" if depth <= 2 else "coverage"
 
         weight_col = self.count_col if value_field == "count" else self.percent_col
 
-        # long rows para la matriz base (suma de pesos mapeados leaf->target)
         long_rows: List[Tuple[str, str, float]] = []
-
-        # composición para N1/N3/N4: por periodo y por target guarda (leaf, w)
         composition: Dict[str, Dict[str, List[Tuple[str, float]]]] = {}
 
         for blk in blocks:
@@ -186,7 +157,6 @@ class EvolutionWorkbook:
                 leaf = str(row[self.topic_col]).strip()
                 w = float(row[weight_col])
 
-                # Map leaf -> target (vía ancestors_map)
                 if leaf_level_in_data == target_level:
                     g = leaf
                 else:
@@ -204,7 +174,8 @@ class EvolutionWorkbook:
 
         if not long_rows:
             raise ValueError(
-                "No mappable rows were produced (check leaf_level_in_data/target_level and hierarchy)."
+                "No mappable rows were produced "
+                "(check leaf_level_in_data/target_level and hierarchy)."
             )
 
         mat = (
@@ -214,31 +185,25 @@ class EvolutionWorkbook:
             .pivot(index="term", columns="period", values="value")
             .fillna(0.0)
         ).reindex(columns=periods, fill_value=0.0)
-        
-        # CRITICAL: Ensure ALL terms from target_level are in the matrix, even if no data
-        # Get all possible target terms from hierarchy IN TAXONOMY ORDER
+
+        # Include ALL target terms in ontology order (missing ones get 0)
         try:
-            # Use sort="none" to preserve taxonomy order, not alphabetical
             all_target_terms = hierarchy.terms_in_level(target_level, sort="none")
         except Exception:
-            # If hierarchy doesn't support this method, use only observed terms
             all_target_terms = list(mat.index)
-        
-        # Reindex to include all target terms (missing ones get filled with 0.0)
-        # This preserves the taxonomy order
+
         mat = mat.reindex(index=all_target_terms, fill_value=0.0)
 
-        # Normalización
         if normalization_mode == "max_row":
             out = self._norm_max_row(mat)
 
         elif normalization_mode == "max_observed_row":
             if depth <= 2 or target_level == leaf_level_in_data:
-                raise ValueError("max_observed_row requiere jerarquía >=3 y target_level != leaf_level_in_data")
+                raise ValueError(
+                    "max_observed_row requires depth>=3 and target_level != leaf_level_in_data"
+                )
             out = self._norm_max_observed_row(
-                composition=composition,
-                periods=periods,
-                target_terms=list(mat.index),
+                composition=composition, periods=periods, target_terms=list(mat.index)
             )
 
         elif normalization_mode == "period_max":
@@ -246,16 +211,18 @@ class EvolutionWorkbook:
 
         elif normalization_mode == "impacted_max_row":
             if depth <= 2 or target_level == leaf_level_in_data:
-                raise ValueError("impacted_max_row requiere jerarquía >=3 y target_level != leaf_level_in_data")
+                raise ValueError(
+                    "impacted_max_row requires depth>=3 and target_level != leaf_level_in_data"
+                )
             out = self._norm_impacted_max_row(
-                composition=composition,
-                periods=periods,
-                target_terms=list(mat.index),
+                composition=composition, periods=periods, target_terms=list(mat.index)
             )
 
         elif normalization_mode == "coverage":
             if depth <= 2 or target_level == leaf_level_in_data:
-                raise ValueError("coverage requiere jerarquía >=3 y target_level != leaf_level_in_data")
+                raise ValueError(
+                    "coverage requires depth>=3 and target_level != leaf_level_in_data"
+                )
             out = self._norm_coverage(
                 composition=composition,
                 hierarchy=hierarchy,
@@ -267,7 +234,9 @@ class EvolutionWorkbook:
 
         elif normalization_mode == "hill":
             if depth <= 2 or target_level == leaf_level_in_data:
-                raise ValueError("hill requiere jerarquía >=3 y target_level != leaf_level_in_data")
+                raise ValueError(
+                    "hill requires depth>=3 and target_level != leaf_level_in_data"
+                )
             out = self._norm_hill(
                 composition=composition,
                 hierarchy=hierarchy,
@@ -276,7 +245,7 @@ class EvolutionWorkbook:
                 periods=periods,
                 target_terms=list(mat.index),
                 q=float(hill_q),
-                base=str(hill_base),  # <- usa hill_base como espera main.py
+                base=str(hill_base),
             )
 
         else:
@@ -289,9 +258,40 @@ class EvolutionWorkbook:
 
         return out.clip(0.0, 1.0)
 
-    # ------------------------------------------------------------
-    # N2b: máximo número de micros observados (para ver tendencia evolutiva)
-    # ------------------------------------------------------------
+    # ---- batch helper ----
+
+    def batch_evolution_matrices(
+        self,
+        hierarchy,
+        normalizations: Sequence[str],
+        measures: Sequence[str] = ("production", "impact"),
+        *,
+        target_level: str,
+        leaf_level_in_data: str,
+        **kwargs,
+    ) -> Dict[Tuple[str, str], pd.DataFrame]:
+        """
+        Compute multiple (measure, normalization) matrices in one call.
+
+        The workbook is already loaded (``self``). The hierarchy is passed once
+        and reused for every combination, avoiding repeated file I/O.
+
+        Returns a dict keyed by ``(measure, normalization) -> DataFrame``.
+        """
+        results: Dict[Tuple[str, str], pd.DataFrame] = {}
+        for measure in measures:
+            for norm in normalizations:
+                results[(measure, norm)] = self.evolution_matrix(
+                    hierarchy=hierarchy,
+                    leaf_level_in_data=leaf_level_in_data,
+                    target_level=target_level,
+                    kind=measure,
+                    normalization_mode=norm,
+                    **kwargs,
+                )
+        return results
+
+    # ---- normalization methods ----
 
     def _norm_max_observed_row(
         self,
@@ -301,48 +301,31 @@ class EvolutionWorkbook:
         target_terms: List[str],
     ) -> pd.DataFrame:
         """
-        Define K_{g,t} como número de leafs con w>0 en el periodo t (observadas bajo g).
-        Luego normaliza por el máximo histórico por término:
-            N2b_{g,t} = K_{g,t} / max_t K_{g,t}
-        
-        Esta normalización muestra la tendencia de evolución en términos de 
-        cuántos micro tópicos están activos, sin importar sus valores absolutos.
+        N2b: K_{g,t} = number of distinct leaves with w>0 under g in period t.
+        Normalized by max_t K_{g,t} per term.
         """
         k_mat = pd.DataFrame(0.0, index=target_terms, columns=periods)
-
         for t in periods:
             comp_t = composition.get(t, {})
             for g in target_terms:
                 items = comp_t.get(g, [])
-                if not items:
-                    continue
-                leaves = {leaf for leaf, w in items if float(w) > 0.0}
-                k_mat.at[g, t] = float(len(leaves))
+                if items:
+                    k_mat.at[g, t] = float(len({lf for lf, w in items if float(w) > 0.0}))
 
         denom = k_mat.max(axis=1).replace(0, np.nan)
         return k_mat.div(denom, axis=0).fillna(0.0)
 
-    # ------------------------------------------------------------
-    # N2: dentro de cada término g, divide por su máximo en el período
-    # ------------------------------------------------------------
-
     @staticmethod
     def _norm_max_row(mat: pd.DataFrame) -> pd.DataFrame:
+        """N2: divide each term by its maximum across all periods."""
         denom = mat.max(axis=1).replace(0, np.nan)
         return mat.div(denom, axis=0).fillna(0.0)
 
-    # ------------------------------------------------------------
-    # N2 alternativa: dentro de cada año/período, divide por el máximo del año
-    # ------------------------------------------------------------
-
     @staticmethod
     def _norm_period_max(mat: pd.DataFrame) -> pd.DataFrame:
+        """N2 alt: divide each period by its maximum across all terms."""
         denom = mat.max(axis=0).replace(0, np.nan)
         return mat.div(denom, axis=1).fillna(0.0)
-
-    # ------------------------------------------------------------
-    # N4: (#impactados en año)/(max #impactados del período) por término g
-    # ------------------------------------------------------------
 
     def _norm_impacted_max_row(
         self,
@@ -352,27 +335,19 @@ class EvolutionWorkbook:
         target_terms: List[str],
     ) -> pd.DataFrame:
         """
-        Define K_{g,t} como número de leafs con w>0 en el periodo t (observadas bajo g).
-        Luego normaliza por el máximo histórico por término:
-            N4_{g,t} = K_{g,t} / max_t K_{g,t}
+        N4: K_{g,t} = number of distinct active leaves under g in period t.
+        Normalized by max_t K_{g,t} per term.
         """
         k_mat = pd.DataFrame(0.0, index=target_terms, columns=periods)
-
         for t in periods:
             comp_t = composition.get(t, {})
             for g in target_terms:
                 items = comp_t.get(g, [])
-                if not items:
-                    continue
-                leaves = {leaf for leaf, w in items if float(w) > 0.0}
-                k_mat.at[g, t] = float(len(leaves))
+                if items:
+                    k_mat.at[g, t] = float(len({lf for lf, w in items if float(w) > 0.0}))
 
         denom = k_mat.max(axis=1).replace(0, np.nan)
         return k_mat.div(denom, axis=0).fillna(0.0)
-
-    # ------------------------------------------------------------
-    # N1: coverage = impactados/posibles (requiere jerarquía >=3)
-    # ------------------------------------------------------------
 
     def _norm_coverage(
         self,
@@ -384,7 +359,7 @@ class EvolutionWorkbook:
         periods: List[str],
         target_terms: List[str],
     ) -> pd.DataFrame:
-        # S_g = #possible leafs under g
+        """N1: coverage = distinct active leaves / possible leaves under g."""
         Sg: Dict[str, int] = {}
         for g in target_terms:
             try:
@@ -398,16 +373,10 @@ class EvolutionWorkbook:
             comp_t = composition.get(t, {})
             for g in target_terms:
                 items = comp_t.get(g, [])
-                if not items:
-                    continue
-                leaves = {leaf for leaf, w in items if float(w) > 0.0}
-                K = float(len(leaves))
-                out.at[g, t] = min(K / float(Sg[g]), 1.0)
+                if items:
+                    K = float(len({lf for lf, w in items if float(w) > 0.0}))
+                    out.at[g, t] = min(K / float(Sg[g]), 1.0)
         return out
-
-    # ------------------------------------------------------------
-    # N3: Hill_q normalizado (requiere jerarquía >=3)
-    # ------------------------------------------------------------
 
     @staticmethod
     def _hill_number(p: np.ndarray, q: float) -> float:
@@ -432,11 +401,11 @@ class EvolutionWorkbook:
         q: float,
         base: str = "possible",
     ) -> pd.DataFrame:
+        """N3: Hill diversity number normalized by possible or observed leaf count."""
         base = base.lower().strip()
         if base not in ("possible", "observed"):
-            raise ValueError("hill_base debe ser 'possible' o 'observed'")
+            raise ValueError("hill_base must be 'possible' or 'observed'")
 
-        # S_g = posibles leafs bajo g
         Sg: Dict[str, int] = {}
         for g in target_terms:
             try:
@@ -456,9 +425,8 @@ class EvolutionWorkbook:
                 agg: Dict[str, float] = {}
                 for leaf, w in items:
                     w = float(w)
-                    if w <= 0.0:
-                        continue
-                    agg[leaf] = agg.get(leaf, 0.0) + w
+                    if w > 0.0:
+                        agg[leaf] = agg.get(leaf, 0.0) + w
 
                 if not agg:
                     continue
@@ -466,12 +434,7 @@ class EvolutionWorkbook:
                 wv = np.array(list(agg.values()), dtype=float)
                 p = wv / wv.sum()
                 Dq = self._hill_number(p, q)
-
-                if base == "possible":
-                    denom = float(Sg.get(g, 1))
-                else:
-                    denom = float(len(agg))  # observadas
-
+                denom = float(Sg.get(g, 1)) if base == "possible" else float(len(agg))
                 out.at[g, t] = 0.0 if denom <= 0 else min(Dq / denom, 1.0)
 
         return out

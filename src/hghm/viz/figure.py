@@ -1,0 +1,1012 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Dict, List, Optional, Sequence, Tuple, Union
+
+import numpy as np
+import pandas as pd
+import plotly.graph_objects as go
+from plotly.subplots import make_subplots
+
+
+# ============================================================================
+# DEFAULT VISUAL CONFIGURATION
+# ============================================================================
+
+DEFAULT_FIGURE_CONFIG: Dict = {
+    # Cell sizing (square cells by default)
+    "auto_height": True,
+    "auto_width": True,
+    "cell_height_px": 16,
+    "cell_width_px": 16,
+    "trace_gap_px": 6,
+    "min_height_px": 500,
+    "min_width_px": 800,
+    "max_height_px": 32000,
+    "max_width_px": 32000,
+
+    # Labels and title
+    "label_mode": "center",       # "center" | "top"
+    "label_orientation": "auto",  # "auto" | "vertical" | "horizontal"
+    "char_width_px": 7,           # estimated pixel width per character (used by auto-orientation)
+    "y_ticklabel_standoff": 6,
+    "title_font_size": 16,
+    "x_tickfont_size": 11,
+    "y_tickfont_size": 10,
+
+    # Colorbar
+    "colorbar_x": 1.02,
+    "colorbar_thickness": 12,
+    "label_gap_px": 42,
+
+    # Margins
+    "margin": {"l": 90, "r": 235, "t": 130, "b": 35},
+
+    # Title
+    "title_wrap_chars": 70,
+    "title_y": 0.99,
+    "title_pad_b": 26,
+
+    # Data range
+    "zmin": 0.0,
+    "zmax": 1.0,
+    "vertical_spacing": 0.0,
+}
+
+DEFAULT_COLORSCALES = [
+    "Blues", "Reds", "Greens", "Purples", "Oranges",
+    "Greys", "YlGn", "YlOrRd", "PuBu", "BuGn",
+]
+
+
+# ============================================================================
+# INTERNAL DATA STRUCTURES
+# ============================================================================
+
+@dataclass
+class _TraceSpec:
+    name: str
+    rows: List[str]
+    z: np.ndarray
+    colorscale: str
+
+
+# ============================================================================
+# STACKED HEATMAP FIGURE
+# ============================================================================
+
+class StackedHeatmapFigure:
+    """
+    Stacked single-column heatmaps sharing the same X axis.
+
+    Each heatmap (trace) occupies one subplot row, sized proportionally to its
+    number of data rows.  Colorbars and macro-level label annotations are placed
+    to the right of the plot area.
+
+    Label orientation is controlled by ``label_orientation``:
+      - "auto"       — vertical when the label text fits in the subplot height,
+                       horizontal otherwise.  The pixel comparison is:
+                           len(label) * char_width_px <= n_rows * cell_height_px
+      - "vertical"   — always rotate 90°
+      - "horizontal" — always horizontal
+
+    Square cells are achieved by controlling both figure height and width:
+      height ≈ total_rows * cell_height_px + overhead
+      width  ≈ n_cols   * cell_width_px  + overhead
+    """
+
+    def __init__(
+        self,
+        title: str,
+        year_start: int = 0,
+        year_end: int = 0,
+        html_path: Optional[Union[str, Path]] = None,
+        *,
+        x_labels: Optional[Sequence[Union[str, int]]] = None,
+
+        # Auto-height
+        auto_height: bool = True,
+        cell_height_px: int = 22,
+        trace_gap_px: int = 12,
+        min_height_px: int = 700,
+        max_height_px: int = 32000,
+
+        # Auto-width
+        auto_width: bool = True,
+        cell_width_px: Optional[int] = None,
+        min_width_px: int = 900,
+        max_width_px: int = 32000,
+
+        # Fallback explicit dimensions (used when auto_* is False)
+        height: int = 900,
+        width: int = 1200,
+
+        margin: Optional[dict] = None,
+        label_mode: str = "center",           # "center" | "top"
+        label_orientation: str = "auto",      # "auto" | "vertical" | "horizontal"
+        char_width_px: int = 7,
+
+        # Colorbar positioning
+        colorbar_x: float = 1.02,
+        colorbar_thickness: int = 16,
+        label_gap_px: int = 42,
+
+        title_wrap_chars: int = 70,
+        vertical_spacing: float = 0.0,
+        zmin: float = 0.0,
+        zmax: float = 1.0,
+
+        # Title styling
+        title_font_size: int = 28,
+        title_y: float = 0.99,
+        title_pad_b: int = 26,
+
+        # Margins
+        left_margin: int = 95,
+        top_margin: int = 150,
+        right_margin: int = 240,
+        bottom_margin: int = 40,
+
+        # Y label spacing
+        y_ticklabel_standoff: int = 8,
+
+        # Tick font sizing
+        x_tickfont_size: Optional[int] = None,
+        y_tickfont_size: Optional[int] = None,
+    ) -> None:
+        if label_mode not in {"center", "top"}:
+            raise ValueError("label_mode must be 'center' or 'top'")
+        if label_orientation not in {"auto", "vertical", "horizontal"}:
+            raise ValueError("label_orientation must be 'auto', 'vertical', or 'horizontal'")
+
+        self.title = title
+        self.html_path = Path(html_path) if html_path is not None else None
+
+        if x_labels is not None:
+            self.years = [str(x) for x in x_labels]
+        else:
+            if year_end < year_start:
+                raise ValueError("year_end must be >= year_start")
+            self.years = [str(y) for y in range(year_start, year_end + 1)]
+
+        # Height sizing
+        self.auto_height = bool(auto_height)
+        self.cell_height_px = int(cell_height_px)
+        self.trace_gap_px = int(trace_gap_px)
+        self.min_height_px = int(min_height_px)
+        self.max_height_px = int(max_height_px)
+        self._explicit_height = int(height)
+
+        # Width sizing
+        self.auto_width = bool(auto_width)
+        self.cell_width_px = int(cell_width_px) if cell_width_px is not None else None
+        self.min_width_px = int(min_width_px)
+        self.max_width_px = int(max_width_px)
+        self._explicit_width = int(width)
+
+        self.margin = margin or dict(l=left_margin, r=right_margin, t=top_margin, b=bottom_margin)
+
+        self.label_mode = label_mode
+        self.label_orientation = label_orientation
+        self._char_width_px = int(char_width_px)
+        self.colorbar_x = float(colorbar_x)
+        self.colorbar_thickness = int(colorbar_thickness)
+        self.label_gap_px = int(label_gap_px)
+        self.title_wrap_chars = int(title_wrap_chars)
+        self.vertical_spacing = float(vertical_spacing)
+        self.zmin = float(zmin)
+        self.zmax = float(zmax)
+        self.title_font_size = int(title_font_size)
+        self.title_y = max(0.0, min(float(title_y), 1.0))
+        self.title_pad_b = int(title_pad_b)
+        self.y_ticklabel_standoff = int(y_ticklabel_standoff)
+        self.x_tickfont_size = int(x_tickfont_size) if x_tickfont_size is not None else None
+        self.y_tickfont_size = int(y_tickfont_size) if y_tickfont_size is not None else None
+
+        self._traces: List[_TraceSpec] = []
+        self._fig: Optional[go.Figure] = None
+
+    # ---- public interface ----
+
+    def add_heatmap(
+        self,
+        *,
+        name: str,
+        row_labels: Sequence[str],
+        z: Union[np.ndarray, Sequence],
+        colorscale: str,
+        invert_display_order: bool = True,
+        sort_rows_ascending: Optional[bool] = None,  # deprecated alias
+    ) -> None:
+        """
+        Add one stacked heatmap block.
+
+        ``invert_display_order=True`` reverses the row array so that Plotly
+        (which renders y[0] at the bottom) shows the first element at the top.
+        """
+        if sort_rows_ascending is not None:
+            # honour deprecated alias
+            invert_display_order = sort_rows_ascending
+
+        rows = list(row_labels)
+        z_arr = np.asarray(z, dtype=float)
+
+        if z_arr.ndim != 2:
+            raise ValueError("z must be a 2D array-like")
+        if z_arr.shape[0] != len(rows):
+            raise ValueError("z rows must match len(row_labels)")
+        if z_arr.shape[1] != len(self.years):
+            raise ValueError(f"z must have {len(self.years)} columns (one per x label)")
+
+        z_arr = np.nan_to_num(z_arr, nan=0.0, posinf=self.zmax, neginf=self.zmin)
+        z_arr = np.clip(z_arr, self.zmin, self.zmax)
+
+        if invert_display_order:
+            rows = rows[::-1]
+            z_arr = z_arr[::-1, :]
+
+        self._traces.append(_TraceSpec(name=name, rows=rows, z=z_arr, colorscale=colorscale))
+        self._fig = None
+
+    def build(self) -> go.Figure:
+        """Build and return the Plotly figure."""
+        if not self._traces:
+            raise RuntimeError("No heatmaps added. Call add_heatmap() first.")
+
+        n = len(self._traces)
+        raw = np.array([max(len(t.rows), 1) for t in self._traces], dtype=float)
+        row_heights = (raw / raw.sum()).tolist()
+
+        fig = make_subplots(
+            rows=n, cols=1,
+            shared_xaxes=True,
+            vertical_spacing=self.vertical_spacing,
+            row_heights=row_heights,
+        )
+
+        for i, t in enumerate(self._traces, start=1):
+            fig.add_trace(
+                go.Heatmap(
+                    z=t.z,
+                    x=self.years,
+                    y=t.rows,
+                    colorscale=t.colorscale,
+                    zmin=self.zmin,
+                    zmax=self.zmax,
+                    hovertemplate=(
+                        "<b>%{x}</b><br><b>%{y}</b><br>"
+                        "Value: %{z:.4f}<br><extra>%{fullData.name}</extra>"
+                    ),
+                    name=t.name,
+                    colorbar=dict(
+                        title="", len=0.8,
+                        thickness=self.colorbar_thickness,
+                        x=self.colorbar_x,
+                        outlinewidth=0,
+                    ),
+                ),
+                row=i, col=1,
+            )
+
+        # X axis: labels on top row only
+        xaxis_kw: dict = {"side": "top", "tickangle": 45, "showticklabels": True}
+        if self.x_tickfont_size is not None:
+            xaxis_kw["tickfont"] = {"size": self.x_tickfont_size}
+        fig.update_xaxes(**xaxis_kw, row=1, col=1)
+        for r in range(2, n + 1):
+            fig.update_xaxes(showticklabels=False, row=r, col=1)
+
+        # Y axes
+        yaxis_kw: dict = {"ticklabelposition": "outside", "ticks": ""}
+        try:
+            yaxis_kw["ticklabelstandoff"] = self.y_ticklabel_standoff
+            if self.y_tickfont_size is not None:
+                yaxis_kw["tickfont"] = {"size": self.y_tickfont_size}
+            fig.update_yaxes(**yaxis_kw)
+            standoff_ok = True
+        except Exception:
+            standoff_ok = False
+            yaxis_kw_fallback: dict = {"ticklabelposition": "outside", "ticks": ""}
+            if self.y_tickfont_size is not None:
+                yaxis_kw_fallback["tickfont"] = {"size": self.y_tickfont_size}
+            fig.update_yaxes(**yaxis_kw_fallback)
+
+        fig_height = self._compute_height() if self.auto_height else self._explicit_height
+        fig_width = self._compute_width() if self.auto_width else self._explicit_width
+
+        fig.update_layout(
+            title=dict(
+                text=_wrap_text(self.title, self.title_wrap_chars),
+                x=0.5, xanchor="center",
+                y=self.title_y, yanchor="top",
+                font=dict(size=self.title_font_size),
+                pad=dict(b=self.title_pad_b),
+            ),
+            title_automargin=True,
+            height=fig_height,
+            width=fig_width,
+            autosize=False,
+            margin=self.margin,
+        )
+
+        for idx, t in enumerate(self._traces):
+            # Pad y labels when standoff is not supported
+            if not standoff_ok and self.y_ticklabel_standoff > 0:
+                pad = " " * max(0, int(round(self.y_ticklabel_standoff / 4)))
+                if pad:
+                    fig.update_yaxes(
+                        tickmode="array",
+                        tickvals=t.rows,
+                        ticktext=[pad + r for r in t.rows],
+                        row=idx + 1, col=1,
+                    )
+
+            axis_name = "yaxis" if idx == 0 else f"yaxis{idx + 1}"
+            dom = getattr(fig.layout, axis_name).domain
+            y0, y1 = float(dom[0]), float(dom[1])
+            y_center = (y0 + y1) / 2.0
+            subplot_h = max(1e-9, y1 - y0)
+
+            cb_len = min(subplot_h * 0.92, subplot_h * 0.98)
+            fig.data[idx].update(colorbar=dict(y=y_center, yanchor="middle", len=cb_len))
+
+            if self.label_mode == "top":
+                y_label = y1 - min(0.02, subplot_h * 0.15)
+                yanchor = "top"
+            else:
+                y_label = y_center
+                yanchor = "middle"
+
+            orientation = self._resolve_orientation(t)
+            fig.add_annotation(
+                x=self.colorbar_x, y=y_label,
+                xref="paper", yref="paper",
+                text=t.name,
+                showarrow=False,
+                textangle=90 if orientation == "vertical" else 0,
+                xanchor="left",
+                yanchor=yanchor,
+                align="center" if orientation == "vertical" else "left",
+                xshift=self.colorbar_thickness + self.label_gap_px,
+            )
+
+        self._fig = fig
+        return fig
+
+    def show(self) -> None:
+        if self._fig is None:
+            self.build()
+        self._fig.show()
+
+    def to_html(self, *, auto_open: bool = False, include_plotlyjs: str = "cdn") -> Path:
+        if self.html_path is None:
+            raise RuntimeError("html_path was not set. Pass html_path= to the constructor.")
+        if self._fig is None:
+            self.build()
+        self.html_path.parent.mkdir(parents=True, exist_ok=True)
+        self._fig.write_html(str(self.html_path), include_plotlyjs=include_plotlyjs, auto_open=auto_open)
+        return self.html_path
+
+    def figure(self) -> go.Figure:
+        if self._fig is None:
+            return self.build()
+        return self._fig
+
+    # ---- private helpers ----
+
+    def _resolve_orientation(self, t: _TraceSpec) -> str:
+        """Determine label orientation for a single trace."""
+        if self.label_orientation != "auto":
+            return self.label_orientation
+        # Vertical fits when the label (in pixels) is no taller than the subplot
+        label_px = len(t.name) * self._char_width_px
+        subplot_px = len(t.rows) * self.cell_height_px
+        return "vertical" if label_px <= subplot_px else "horizontal"
+
+    def _compute_height(self) -> int:
+        if not self._traces:
+            return self._explicit_height
+        total_rows = sum(max(len(t.rows), 1) for t in self._traces)
+        overhead = int(self.margin.get("t", 0) + self.margin.get("b", 0) + 60)
+        body = total_rows * self.cell_height_px + max(0, len(self._traces) - 1) * self.trace_gap_px
+        return int(max(self.min_height_px, min(self.max_height_px, overhead + body)))
+
+    def _compute_width(self) -> int:
+        n_cols = max(len(self.years), 1)
+        cell_px = self.cell_width_px if self.cell_width_px is not None else self.cell_height_px
+        overhead = int(self.margin.get("l", 0) + self.margin.get("r", 0))
+        return int(max(self.min_width_px, min(self.max_width_px, overhead + n_cols * cell_px)))
+
+
+# Backward-compatible alias
+StackableHeatmapFigure = StackedHeatmapFigure
+
+
+# ============================================================================
+# INTERNAL HELPERS
+# ============================================================================
+
+def _wrap_text(text: str, width: int) -> str:
+    if width <= 0:
+        return text
+    words = text.split(" ")
+    lines, cur = [], ""
+    for w in words:
+        if not cur:
+            cur = w
+        elif len(cur) + 1 + len(w) <= width:
+            cur += " " + w
+        else:
+            lines.append(cur)
+            cur = w
+    if cur:
+        lines.append(cur)
+    return "<br>".join(lines)
+
+
+def _build_macro_meso_map(
+    classification_df: pd.DataFrame,
+    macro_col: str,
+    meso_col: str,
+) -> Tuple[List[str], Dict[str, List[str]]]:
+    """
+    Build an ordered macro list and macro->mesos mapping from DataFrame row order.
+
+    Iteration follows the DataFrame row sequence, preserving the ontology order
+    of the source CSV without any automatic sorting.
+    """
+    if macro_col not in classification_df.columns:
+        raise ValueError(f"Column '{macro_col}' not found in classification_df")
+    if meso_col not in classification_df.columns:
+        raise ValueError(f"Column '{meso_col}' not found in classification_df")
+
+    macros_ordered: List[str] = []
+    macro_to_mesos: Dict[str, List[str]] = {}
+
+    for _, row in classification_df.iterrows():
+        macro = str(row[macro_col]).strip()
+        meso = str(row[meso_col]).strip()
+        if not macro or macro == "nan" or not meso or meso == "nan":
+            continue
+        if macro not in macro_to_mesos:
+            macro_to_mesos[macro] = []
+            macros_ordered.append(macro)
+        if meso not in macro_to_mesos[macro]:
+            macro_to_mesos[macro].append(meso)
+
+    return macros_ordered, macro_to_mesos
+
+
+# ============================================================================
+# PUBLIC PLOTTING FUNCTIONS
+# ============================================================================
+
+def plot_hierarchical_heatmap(
+    evolution_matrix: pd.DataFrame,
+    classification_df: pd.DataFrame,
+    title: str = "Hierarchical Heatmap",
+    *,
+    macro_level: str = "macro",
+    meso_level: str = "meso",
+    years: Optional[List[str]] = None,
+    filter_zero_rows: bool = True,
+    hide_empty_macros: bool = False,
+    macro_filter: Optional[List[str]] = None,
+    colorscales: Optional[List[str]] = None,
+    figure_kwargs: Optional[dict] = None,
+    output_html: Optional[Union[str, Path]] = None,
+    auto_open: bool = False,
+    return_figure: bool = True,
+) -> Optional[go.Figure]:
+    """
+    Create a stacked hierarchical heatmap visualization.
+
+    Parameters
+    ----------
+    evolution_matrix:
+        DataFrame with meso topics as index and periods as columns.
+        Values should be normalized to [0, 1].
+    classification_df:
+        Hierarchy table with at least ``macro_level`` and ``meso_level`` columns.
+        Row order defines the display order (ontology order preserved).
+    title:
+        Figure title.
+    macro_level:
+        Column name for the top-level grouping in ``classification_df``.
+    meso_level:
+        Column name for the row-level grouping in ``classification_df``.
+    years:
+        X-axis labels. Defaults to the columns of ``evolution_matrix``.
+    filter_zero_rows:
+        Drop rows that are all zeros.
+    hide_empty_macros:
+        Skip macro groups where every row is zero.
+    macro_filter:
+        Subset of macros to display (``None`` = all, in ontology order).
+    colorscales:
+        Plotly colorscale names, one per macro (cycles if fewer than macros).
+    figure_kwargs:
+        Overrides for DEFAULT_FIGURE_CONFIG.
+    output_html:
+        Save the figure to this path if provided.
+    auto_open:
+        Open the HTML file in a browser after saving.
+    return_figure:
+        Return the Plotly figure object.
+    """
+    if evolution_matrix.empty:
+        raise ValueError("evolution_matrix is empty")
+    if classification_df.empty:
+        raise ValueError("classification_df is empty")
+
+    cfg = DEFAULT_FIGURE_CONFIG.copy()
+    if figure_kwargs:
+        cfg.update(figure_kwargs)
+    if "cell_height_px" in cfg and "cell_width_px" not in cfg:
+        cfg["cell_width_px"] = cfg["cell_height_px"]
+
+    years_list = (
+        [str(y) for y in years]
+        if years is not None
+        else [str(c) for c in evolution_matrix.columns]
+    )
+
+    all_macros, macro_to_mesos = _build_macro_meso_map(classification_df, macro_level, meso_level)
+
+    if macro_filter:
+        wanted = {str(m).strip() for m in macro_filter}
+        selected_macros = [m for m in all_macros if m in wanted]
+    else:
+        selected_macros = all_macros
+
+    if not selected_macros:
+        raise ValueError("No macros selected after filtering")
+
+    scales = list(colorscales) if colorscales else list(DEFAULT_COLORSCALES)
+    if len(scales) < len(all_macros):
+        scales = (scales * ((len(all_macros) // len(scales)) + 1))[: len(all_macros)]
+    macro_to_cs = {m: scales[i % len(scales)] for i, m in enumerate(all_macros)}
+
+    fig_builder = StackedHeatmapFigure(
+        title=title,
+        html_path=output_html,
+        x_labels=years_list,
+        label_orientation=cfg.get("label_orientation", "auto"),
+        char_width_px=cfg.get("char_width_px", 7),
+        auto_height=cfg.get("auto_height", True),
+        cell_height_px=cfg.get("cell_height_px", 16),
+        trace_gap_px=cfg.get("trace_gap_px", 6),
+        min_height_px=cfg.get("min_height_px", 500),
+        max_height_px=cfg.get("max_height_px", 32000),
+        auto_width=cfg.get("auto_width", True),
+        cell_width_px=cfg.get("cell_width_px"),
+        min_width_px=cfg.get("min_width_px", 800),
+        max_width_px=cfg.get("max_width_px", 32000),
+        margin=cfg.get("margin"),
+        label_mode=cfg.get("label_mode", "center"),
+        colorbar_x=cfg.get("colorbar_x", 1.02),
+        colorbar_thickness=cfg.get("colorbar_thickness", 12),
+        label_gap_px=cfg.get("label_gap_px", 42),
+        title_wrap_chars=cfg.get("title_wrap_chars", 70),
+        vertical_spacing=cfg.get("vertical_spacing", 0.0),
+        zmin=cfg.get("zmin", 0.0),
+        zmax=cfg.get("zmax", 1.0),
+        title_font_size=cfg.get("title_font_size", 16),
+        title_y=cfg.get("title_y", 0.99),
+        title_pad_b=cfg.get("title_pad_b", 26),
+        x_tickfont_size=cfg.get("x_tickfont_size"),
+        y_tickfont_size=cfg.get("y_tickfont_size"),
+        y_ticklabel_standoff=cfg.get("y_ticklabel_standoff", 6),
+    )
+
+    for macro in selected_macros:
+        mesos = macro_to_mesos.get(macro, [])
+        available = [m for m in mesos if m in evolution_matrix.index]
+        if not available:
+            continue
+
+        sub = evolution_matrix.loc[available].reindex(columns=years_list, fill_value=0.0)
+
+        if filter_zero_rows:
+            sub = sub[~np.isclose(sub.values.sum(axis=1), 0.0)]
+
+        if sub.empty or np.allclose(sub.values, 0.0):
+            if hide_empty_macros or sub.empty:
+                continue
+
+        fig_builder.add_heatmap(
+            name=macro,
+            row_labels=sub.index.tolist(),
+            z=sub.values,
+            colorscale=macro_to_cs.get(macro, scales[0]),
+            invert_display_order=True,
+        )
+
+    fig = fig_builder.build()
+
+    if output_html:
+        fig_builder.to_html(auto_open=auto_open)
+
+    return fig if return_figure else None
+
+
+def plot_hierarchical_heatmap_comparison(
+    evolution_matrices: List[pd.DataFrame],
+    ct_labels: List[str],
+    classification_df: pd.DataFrame,
+    title: str = "Hierarchical Heatmap Comparison",
+    *,
+    macro_level: str = "macro",
+    meso_level: str = "meso",
+    years: Optional[List[str]] = None,
+    filter_zero_rows: bool = True,
+    hide_empty_macros: bool = False,
+    macro_filter: Optional[List[str]] = None,
+    colorscales: Optional[List[str]] = None,
+    comparison_gap_px: int = 60,
+    figure_kwargs: Optional[dict] = None,
+    output_html: Optional[Union[str, Path]] = None,
+    auto_open: bool = False,
+    return_figure: bool = True,
+) -> Optional[go.Figure]:
+    """
+    Display N evolution matrices side-by-side in a ``n_macros × N`` subplot grid.
+
+    Each row groups one macro area; each column corresponds to one matrix
+    (e.g. CT1, CT2).  Row labels appear only on the leftmost column; colorbars
+    only on the rightmost column.  Macro labels are added to the right of the
+    colorbars with automatic orientation (vertical when the label fits in the
+    subplot height, horizontal otherwise).
+
+    Parameters
+    ----------
+    evolution_matrices:
+        List of DataFrames to compare.  All must share the same index and columns.
+    ct_labels:
+        Column header labels (e.g. ["CT1", "CT2"]).
+    classification_df:
+        Hierarchy table.  Row order defines display order (ontology order).
+    comparison_gap_px:
+        Horizontal pixel gap between adjacent matrix columns.
+    (remaining parameters identical to ``plot_hierarchical_heatmap``)
+    """
+    if not evolution_matrices:
+        raise ValueError("evolution_matrices cannot be empty")
+    if len(evolution_matrices) != len(ct_labels):
+        raise ValueError(
+            f"Number of matrices ({len(evolution_matrices)}) must match "
+            f"number of labels ({len(ct_labels)})"
+        )
+    if classification_df.empty:
+        raise ValueError("classification_df is empty")
+
+    first = evolution_matrices[0]
+    for i, mat in enumerate(evolution_matrices[1:], 1):
+        if mat.shape != first.shape:
+            raise ValueError(f"Matrix {i} shape {mat.shape} != matrix 0 shape {first.shape}")
+        if mat.index.tolist() != first.index.tolist():
+            raise ValueError(f"Matrix {i} has a different index than matrix 0")
+        if mat.columns.tolist() != first.columns.tolist():
+            raise ValueError(f"Matrix {i} has different columns than matrix 0")
+
+    n_matrices = len(evolution_matrices)
+
+    cfg = DEFAULT_FIGURE_CONFIG.copy()
+    if figure_kwargs:
+        cfg.update(figure_kwargs)
+    if "cell_height_px" in cfg and "cell_width_px" not in cfg:
+        cfg["cell_width_px"] = cfg["cell_height_px"]
+
+    years_list = (
+        [str(y) for y in years]
+        if years is not None
+        else [str(c) for c in first.columns]
+    )
+
+    all_macros, macro_to_mesos = _build_macro_meso_map(classification_df, macro_level, meso_level)
+
+    if macro_filter:
+        wanted = {str(m).strip() for m in macro_filter}
+        selected_macros = [m for m in all_macros if m in wanted]
+    else:
+        selected_macros = all_macros
+
+    if not selected_macros:
+        raise ValueError("No macros selected after filtering")
+
+    scales = list(colorscales) if colorscales else list(DEFAULT_COLORSCALES)
+    if len(scales) < len(all_macros):
+        scales = (scales * ((len(all_macros) // len(scales)) + 1))[: len(all_macros)]
+    macro_to_cs = {m: scales[i % len(scales)] for i, m in enumerate(all_macros)}
+
+    cell_h = cfg.get("cell_height_px", 16)
+    cell_w = cfg.get("cell_width_px", cell_h)
+    char_w = cfg.get("char_width_px", 7)
+    label_orientation_mode = cfg.get("label_orientation", "auto")
+    margin = cfg.get("margin", {"l": 90, "r": 235, "t": 130, "b": 35})
+
+    # Figure width: n_matrices columns + gaps + margins
+    matrix_width = len(years_list) * cell_w
+    total_matrix_width = n_matrices * matrix_width + (n_matrices - 1) * comparison_gap_px
+    fig_width = int(max(
+        cfg.get("min_width_px", 800),
+        min(total_matrix_width + margin.get("l", 90) + margin.get("r", 235),
+            cfg.get("max_width_px", 32000)),
+    ))
+
+    # Collect per-macro data
+    macro_data: Dict[str, Tuple[List[str], List[Optional[pd.DataFrame]]]] = {}
+
+    for macro in selected_macros:
+        mesos = macro_to_mesos.get(macro, [])
+        available = [m for m in mesos if m in first.index]
+        if not available:
+            continue
+
+        if filter_zero_rows:
+            # Keep a row when it is non-zero in at least one matrix
+            keep = np.zeros(len(available), dtype=bool)
+            for mat in evolution_matrices:
+                sub = mat.reindex(index=available, columns=years_list, fill_value=0.0)
+                keep |= ~np.isclose(sub.values.sum(axis=1), 0.0)
+            available = [m for m, k in zip(available, keep) if k]
+
+        if not available:
+            if hide_empty_macros:
+                continue
+            available = [mesos[0]] if mesos else []
+
+        z_list: List[Optional[pd.DataFrame]] = []
+        for mat in evolution_matrices:
+            sub = mat.reindex(index=available, columns=years_list, fill_value=0.0)
+            z_list.append(sub if not sub.empty else None)
+
+        if all(z is None for z in z_list) and hide_empty_macros:
+            continue
+
+        macro_data[macro] = (available, z_list)
+
+    if not macro_data:
+        raise RuntimeError("No data to display after filtering")
+
+    ordered_macros = [m for m in selected_macros if m in macro_data]
+    n_macro_rows = len(ordered_macros)
+
+    row_counts = [len(macro_data[m][0]) for m in ordered_macros]
+    row_heights_norm = (np.array(row_counts, dtype=float) / sum(row_counts)).tolist()
+
+    fig = make_subplots(
+        rows=n_macro_rows,
+        cols=n_matrices,
+        shared_yaxes=True,
+        horizontal_spacing=comparison_gap_px / fig_width,
+        vertical_spacing=cfg.get("vertical_spacing", 0.0),
+        row_heights=row_heights_norm,
+        subplot_titles=ct_labels,
+    )
+
+    # Style the column header annotations (subplot_titles)
+    header_font_size = max(12, cfg.get("title_font_size", 16) - 4)
+    for ann in fig.layout.annotations:
+        if ann.text in ct_labels:
+            ann.update(y=1.0, yanchor="bottom", yshift=30,
+                       font=dict(size=header_font_size, family="Arial, sans-serif"))
+
+    # Add heatmap traces
+    for row_idx, macro in enumerate(ordered_macros, start=1):
+        available, z_list = macro_data[macro]
+        mesos_display = available[::-1]  # invert for top-to-bottom display
+
+        for col_idx, (ct_label, z_df) in enumerate(zip(ct_labels, z_list), start=1):
+            if z_df is None or z_df.empty:
+                z_display = np.zeros((len(mesos_display), len(years_list)))
+            else:
+                z_display = z_df.values[::-1, :]
+
+            z_display = np.nan_to_num(z_display, nan=0.0, posinf=1.0, neginf=0.0)
+            z_display = np.clip(z_display, 0.0, 1.0)
+
+            show_colorbar = col_idx == n_matrices
+
+            fig.add_trace(
+                go.Heatmap(
+                    z=z_display,
+                    x=years_list,
+                    y=mesos_display,
+                    colorscale=macro_to_cs.get(macro, scales[0]),
+                    zmin=0.0, zmax=1.0,
+                    hovertemplate=(
+                        f"<b>{ct_label}</b><br><b>%{{x}}</b><br>"
+                        f"<b>%{{y}}</b><br>Value: %{{z:.4f}}<extra>{macro}</extra>"
+                    ),
+                    name=macro,
+                    showscale=show_colorbar,
+                    colorbar=dict(
+                        title="",
+                        thickness=cfg.get("colorbar_thickness", 12),
+                        x=1.02, len=0.8, outlinewidth=0,
+                    ) if show_colorbar else None,
+                ),
+                row=row_idx, col=col_idx,
+            )
+
+    # X axes: labels on top row only
+    x_kw: dict = {"side": "top", "tickangle": 45}
+    if cfg.get("x_tickfont_size"):
+        x_kw["tickfont"] = {"size": cfg["x_tickfont_size"]}
+    for col in range(1, n_matrices + 1):
+        fig.update_xaxes(**x_kw, row=1, col=col)
+        for row in range(2, n_macro_rows + 1):
+            fig.update_xaxes(showticklabels=False, row=row, col=col)
+
+    # Y axes: labels on leftmost column only
+    y_kw: dict = {"ticklabelposition": "outside", "ticks": ""}
+    if cfg.get("y_ticklabel_standoff"):
+        y_kw["ticklabelstandoff"] = cfg["y_ticklabel_standoff"]
+    if cfg.get("y_tickfont_size"):
+        y_kw["tickfont"] = {"size": cfg["y_tickfont_size"]}
+    for row in range(1, n_macro_rows + 1):
+        fig.update_yaxes(**y_kw, row=row, col=1)
+        for col in range(2, n_matrices + 1):
+            fig.update_yaxes(showticklabels=False, row=row, col=col)
+
+    # Figure height
+    total_rows = sum(row_counts)
+    overhead = margin.get("t", 130) + margin.get("b", 35) + 60 + 40
+    body = total_rows * cell_h + max(0, n_macro_rows - 1) * cfg.get("trace_gap_px", 6)
+    fig_height = int(max(
+        cfg.get("min_height_px", 500),
+        min(overhead + body, cfg.get("max_height_px", 32000)),
+    ))
+
+    fig.update_layout(
+        title=dict(
+            text=_wrap_text(title, cfg.get("title_wrap_chars", 70)),
+            x=0.5, xanchor="center",
+            y=cfg.get("title_y", 0.99), yanchor="top",
+            font=dict(size=cfg.get("title_font_size", 16)),
+            pad=dict(b=cfg.get("title_pad_b", 26)),
+        ),
+        title_automargin=True,
+        height=fig_height,
+        width=fig_width,
+        autosize=False,
+        margin=margin,
+    )
+
+    # Colorbar positioning and macro label annotations
+    colorbar_x_pos = 1.02
+    colorbar_thickness = cfg.get("colorbar_thickness", 12)
+    label_gap = cfg.get("label_gap_px", 42)
+    label_mode = cfg.get("label_mode", "center")
+
+    for row_idx, macro in enumerate(ordered_macros, start=1):
+        n_rows = len(macro_data[macro][0])
+
+        # Determine y-axis domain for the last column of this row
+        last_col = n_matrices
+        axis_idx = (row_idx - 1) * n_matrices + last_col
+        yaxis_name = "yaxis" if axis_idx == 1 else f"yaxis{axis_idx}"
+        dom = getattr(fig.layout, yaxis_name).domain
+        y0, y1 = float(dom[0]), float(dom[1])
+        y_center = (y0 + y1) / 2.0
+        subplot_h = max(1e-9, y1 - y0)
+
+        # Update colorbar for the last-column trace
+        trace_idx = (row_idx - 1) * n_matrices + (n_matrices - 1)
+        cb_len = min(subplot_h * 0.92, subplot_h * 0.98)
+        fig.data[trace_idx].update(colorbar=dict(y=y_center, yanchor="middle", len=cb_len))
+
+        # Label position
+        if label_mode == "top":
+            y_label = y1 - min(0.02, subplot_h * 0.15)
+            yanchor = "top"
+        else:
+            y_label = y_center
+            yanchor = "middle"
+
+        # Auto-orientation: compare label pixel length vs subplot pixel height
+        if label_orientation_mode == "auto":
+            label_px = len(macro) * char_w
+            subplot_px = n_rows * cell_h
+            orientation = "vertical" if label_px <= subplot_px else "horizontal"
+        else:
+            orientation = label_orientation_mode
+
+        fig.add_annotation(
+            x=colorbar_x_pos, y=y_label,
+            xref="paper", yref="paper",
+            text=macro,
+            showarrow=False,
+            textangle=90 if orientation == "vertical" else 0,
+            xanchor="left",
+            yanchor=yanchor,
+            align="center" if orientation == "vertical" else "left",
+            xshift=colorbar_thickness + label_gap,
+        )
+
+    if output_html:
+        output_path = Path(output_html)
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        fig.write_html(str(output_path), include_plotlyjs="cdn", auto_open=auto_open)
+
+    return fig if return_figure else None
+
+
+# ============================================================================
+# CONVENIENCE HELPERS
+# ============================================================================
+
+def create_example_data():
+    """Create minimal example data for testing."""
+    years = [str(y) for y in range(2015, 2025)]
+    mesos = [
+        "1.1 Cardiology", "1.2 Neurology", "1.3 Oncology",
+        "2.1 Quantum Physics", "2.2 Astrophysics",
+        "3.1 Economics", "3.2 Sociology",
+    ]
+    np.random.seed(42)
+    evolution_matrix = pd.DataFrame(
+        np.random.rand(len(mesos), len(years)), index=mesos, columns=years
+    )
+    classification_df = pd.DataFrame({
+        "macro": [
+            "1 Clinical Sciences", "1 Clinical Sciences", "1 Clinical Sciences",
+            "2 Physics", "2 Physics",
+            "3 Social Sciences", "3 Social Sciences",
+        ],
+        "meso": mesos,
+    })
+    return evolution_matrix, classification_df
+
+
+def create_comparison_example_data(n_matrices: int = 2):
+    """Create example data for the comparison visualization."""
+    years = [str(y) for y in range(2015, 2025)]
+    mesos = [
+        "1.1 Cardiology", "1.2 Neurology", "1.3 Oncology",
+        "2.1 Quantum Physics", "2.2 Astrophysics",
+        "3.1 Economics", "3.2 Sociology",
+    ]
+    matrices = []
+    for i in range(n_matrices):
+        np.random.seed(42 + i * 10)
+        matrices.append(pd.DataFrame(
+            np.random.rand(len(mesos), len(years)), index=mesos, columns=years
+        ))
+    classification_df = pd.DataFrame({
+        "macro": [
+            "1 Clinical Sciences", "1 Clinical Sciences", "1 Clinical Sciences",
+            "2 Physics", "2 Physics",
+            "3 Social Sciences", "3 Social Sciences",
+        ],
+        "meso": mesos,
+    })
+    return matrices, [f"CT{i + 1}" for i in range(n_matrices)], classification_df
+
+
+def get_figure_for_dash(
+    evolution_matrix: pd.DataFrame,
+    classification_df: pd.DataFrame,
+    title: str = "Hierarchical Heatmap",
+    **kwargs,
+) -> go.Figure:
+    """
+    Convenience wrapper for Dash applications.
+
+    Returns a Plotly figure ready to use in a ``dcc.Graph`` component.
+
+    Example
+    -------
+    >>> fig = get_figure_for_dash(matrix, taxonomy, title="My Heatmap")
+    >>> app.layout = html.Div([dcc.Graph(figure=fig)])
+    """
+    kwargs["return_figure"] = True
+    kwargs["output_html"] = None
+    return plot_hierarchical_heatmap(
+        evolution_matrix=evolution_matrix,
+        classification_df=classification_df,
+        title=title,
+        **kwargs,
+    )
