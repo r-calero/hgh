@@ -137,3 +137,40 @@ print()
 print("  N1 (Coverage) : fraction of possible sub-topics active in the year")
 print("  N2 (Max-Row)  : each meso normalized by its own historical peak")
 print("  Use N1 for cross-field comparison; N2 for within-field trend.")
+print()
+
+
+# ---------------------------------------------------------------------------
+# Step 4: Compact comparison — minimum legible cell size
+# ---------------------------------------------------------------------------
+print("=" * 60)
+print("Step 4: Compact comparison (minimum cell size)")
+print("=" * 60)
+
+COMPACT = {
+    "cell_height_px": 10,
+    "cell_width_px":  10,
+    "trace_gap_px":   4,
+    "min_height_px":  80,
+    "min_width_px":   100,
+    "y_tickfont_size": 8,
+    "x_tickfont_size": 9,
+    "y_ticklabel_standoff": 1,
+    "label_gap_px":   40,
+    "colorbar_thickness": 8,
+    "title_font_size": 12,
+    "margin": {"l": 100, "r": 165, "t": 55, "b": 20},
+}
+
+output_compact = OUT / "demo2_compact_comparison.html"
+
+plot_hierarchical_heatmap_comparison(
+    evolution_matrices=[matrix_production, matrix_impact],
+    ct_labels=["Production", "Impact"],
+    classification_df=classification_df,
+    title="Research Evolution (Compact) | Coverage Normalization",
+    output_html=output_compact,
+    figure_kwargs=COMPACT,
+)
+
+print(f"  saved: {output_compact}")

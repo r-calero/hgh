@@ -356,8 +356,12 @@ class StackedHeatmapFigure:
             y_center = (y0 + y1) / 2.0
             subplot_h = max(1e-9, y1 - y0)
 
-            cb_len = min(subplot_h * 0.92, subplot_h * 0.98)
-            fig.data[idx].update(colorbar=dict(y=y_center, yanchor="middle", len=cb_len))
+            cb_len = subplot_h * 0.99
+            tick_fs = self.y_tickfont_size or self.x_tickfont_size or 10
+            fig.data[idx].update(colorbar=dict(
+                y=y_center, yanchor="middle", len=cb_len,
+                tickfont=dict(size=tick_fs),
+            ))
 
             if self.label_mode == "top":
                 y_label = y1 - min(0.02, subplot_h * 0.15)
@@ -367,6 +371,7 @@ class StackedHeatmapFigure:
                 yanchor = "middle"
 
             orientation = self._resolve_orientation(t)
+            label_font_size = self.y_tickfont_size or self.x_tickfont_size or 10
             fig.add_annotation(
                 x=self.colorbar_x, y=y_label,
                 xref="paper", yref="paper",
@@ -377,6 +382,7 @@ class StackedHeatmapFigure:
                 yanchor=yanchor,
                 align="center" if orientation == "vertical" else "left",
                 xshift=self.colorbar_thickness + self.label_gap_px,
+                font=dict(size=label_font_size),
             )
 
         self._fig = fig
@@ -416,7 +422,8 @@ class StackedHeatmapFigure:
         if not self._traces:
             return self._explicit_height
         total_rows = sum(max(len(t.rows), 1) for t in self._traces)
-        overhead = int(self.margin.get("t", 0) + self.margin.get("b", 0) + 60)
+        # +10: approximate paper-area space consumed by the rotated x-axis tick labels at the top.
+        overhead = int(self.margin.get("t", 0) + self.margin.get("b", 0) + 10)
         body = total_rows * self.cell_height_px + max(0, len(self._traces) - 1) * self.trace_gap_px
         return int(max(self.min_height_px, min(self.max_height_px, overhead + body)))
 
@@ -600,7 +607,8 @@ class ComparisonHeatmapFigure:
                 fig.update_yaxes(showticklabels=False, row=row, col=col)
 
         total_rows = sum(row_counts)
-        overhead = margin.get("t", 130) + margin.get("b", 35) + 60 + 40
+        # +10: rotated x-axis tick labels; +20: make_subplots subplot title row.
+        overhead = margin.get("t", 130) + margin.get("b", 35) + 10 + 20
         body = total_rows * cell_h + max(0, n_macro_rows - 1) * cfg.get("trace_gap_px", 6)
         fig_height = int(max(
             cfg.get("min_height_px", 500),
@@ -637,8 +645,12 @@ class ComparisonHeatmapFigure:
             subplot_h = max(1e-9, y1 - y0)
 
             trace_idx = (row_idx - 1) * n_matrices + (n_matrices - 1)
-            cb_len = min(subplot_h * 0.92, subplot_h * 0.98)
-            fig.data[trace_idx].update(colorbar=dict(y=y_center, yanchor="middle", len=cb_len))
+            cb_len = subplot_h * 0.99
+            tick_fs = cfg.get("y_tickfont_size") or cfg.get("x_tickfont_size") or 10
+            fig.data[trace_idx].update(colorbar=dict(
+                y=y_center, yanchor="middle", len=cb_len,
+                tickfont=dict(size=tick_fs),
+            ))
 
             if label_mode == "top":
                 y_label = y1 - min(0.02, subplot_h * 0.15)
@@ -654,6 +666,7 @@ class ComparisonHeatmapFigure:
             else:
                 orientation = label_orientation_mode
 
+            label_font_size = cfg.get("y_tickfont_size") or cfg.get("x_tickfont_size") or 10
             fig.add_annotation(
                 x=colorbar_x_pos, y=y_label,
                 xref="paper", yref="paper",
@@ -664,6 +677,7 @@ class ComparisonHeatmapFigure:
                 yanchor=yanchor,
                 align="center" if orientation == "vertical" else "left",
                 xshift=colorbar_thickness + label_gap,
+                font=dict(size=label_font_size),
             )
 
         self._fig = fig

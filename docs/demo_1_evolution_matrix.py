@@ -135,3 +135,45 @@ print("  1.0 — all sub-topics under this meso field were active")
 print()
 print("Darker cells indicate broader research coverage.")
 print("A brightening gradient over years signals a growing field.")
+print()
+
+
+# ---------------------------------------------------------------------------
+# Step 4: Compact view — minimum legible cell size
+# ---------------------------------------------------------------------------
+# These figure_kwargs push cell height and width to the smallest size where
+# 10 px row labels remain readable.  The min_height_px and min_width_px
+# floors are lowered so that the auto-sizing math actually drives the result.
+print("=" * 60)
+print("Step 4: Compact view (minimum cell size)")
+print("=" * 60)
+
+COMPACT = {
+    # Minimum viable cell for ~326 rows:
+    #   10 px cells + 8 px font → ~3 400 px total height (scrollable HTML).
+    #   Going below cell_height_px=10 causes label overlap.
+    "cell_height_px": 10,
+    "cell_width_px":  10,       # square cells
+    "trace_gap_px":   4,
+    "min_height_px":  80,       # disables the height floor
+    "min_width_px":   100,      # disables the width floor
+    "y_tickfont_size": 8,
+    "x_tickfont_size": 8,
+    "y_ticklabel_standoff": 1,
+    "label_gap_px":   40,       # must clear colorbar tick values ("0", "0.5", "1")
+    "colorbar_thickness": 8,
+    "title_font_size": 12,
+    "margin": {"l": 100, "r": 165, "t": 55, "b": 20},
+}
+
+output_compact = OUT / "demo1_heatmap_production_compact.html"
+
+plot_hierarchical_heatmap(
+    evolution_matrix=matrix,
+    classification_df=classification_df,
+    title="Research Production (2015-2024) | Compact",
+    output_html=output_compact,
+    figure_kwargs=COMPACT,
+)
+
+print(f"  saved: {output_compact}")
