@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Dict, List
+from typing import Dict, List, Optional
 
 import numpy as np
 import pandas as pd
@@ -182,7 +182,7 @@ def plot_delta_heatmap(
     delta_matrix: pd.DataFrame,
     ct1_label: str,
     ct2_label: str,
-    output_path: Path,
+    output_path: Optional[Path],
     title: str = None,
 ) -> go.Figure:
     """Create an interactive delta heatmap."""
@@ -212,7 +212,8 @@ def plot_delta_heatmap(
         height=height, width=1000,
         margin=dict(l=200, r=100, t=100, b=50),
     )
-    fig.write_html(str(output_path), include_plotlyjs="cdn")
+    if output_path is not None:
+        fig.write_html(str(output_path), include_plotlyjs="cdn")
     return fig
 
 
@@ -220,7 +221,7 @@ def plot_dominance_map(
     dominance_matrix: pd.DataFrame,
     ct1_label: str,
     ct2_label: str,
-    output_path: Path,
+    output_path: Optional[Path],
 ) -> go.Figure:
     """Create a categorical dominance map."""
     n_rows = len(dominance_matrix.index)
@@ -249,5 +250,6 @@ def plot_dominance_map(
         height=height, width=1000,
         margin=dict(l=200, r=100, t=100, b=50),
     )
-    fig.write_html(str(output_path), include_plotlyjs="cdn")
+    if output_path is not None:
+        fig.write_html(str(output_path), include_plotlyjs="cdn")
     return fig

@@ -210,14 +210,15 @@ class PersistenceAnalyzer:
 def plot_persistence_bands(
     bands_df: pd.DataFrame,
     ct_label: str,
-    output_path: Path,
+    output_path: Optional[Path],
     top_n: int = 30,
 ) -> go.Figure:
     """Visualize detected persistence bands as horizontal bars."""
     if bands_df.empty:
         fig = go.Figure()
         fig.add_annotation(text="No bands detected", x=0.5, y=0.5, showarrow=False)
-        fig.write_html(str(output_path), include_plotlyjs="cdn")
+        if output_path is not None:
+            fig.write_html(str(output_path), include_plotlyjs="cdn")
         return fig
 
     df = bands_df.head(top_n)
@@ -248,14 +249,15 @@ def plot_persistence_bands(
         width=1000,
         margin=dict(l=250, r=50, t=80, b=50),
     )
-    fig.write_html(str(output_path), include_plotlyjs="cdn")
+    if output_path is not None:
+        fig.write_html(str(output_path), include_plotlyjs="cdn")
     return fig
 
 
 def plot_classification_pie(
     summary_df: pd.DataFrame,
     ct_label: str,
-    output_path: Path,
+    output_path: Optional[Path],
 ) -> go.Figure:
     """Pie chart of persistence classifications."""
     colors = {
@@ -276,5 +278,6 @@ def plot_classification_pie(
         title=dict(text=f"Classification Distribution: {ct_label}", x=0.5),
         height=500, width=600,
     )
-    fig.write_html(str(output_path), include_plotlyjs="cdn")
+    if output_path is not None:
+        fig.write_html(str(output_path), include_plotlyjs="cdn")
     return fig

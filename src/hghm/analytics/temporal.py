@@ -252,7 +252,7 @@ class TemporalDynamicsAnalyzer:
 def plot_pivot_years(
     pivots_df: pd.DataFrame,
     ct_label: str,
-    output_path: Path,
+    output_path: Optional[Path],
 ) -> go.Figure:
     """Visualize pivot years as an activity timeline with change bars."""
     fig = make_subplots(
@@ -302,14 +302,15 @@ def plot_pivot_years(
     fig.update_yaxes(title_text="Active Mesos", row=1, col=1)
     fig.update_yaxes(title_text="Change", row=2, col=1)
 
-    fig.write_html(str(output_path), include_plotlyjs="cdn")
+    if output_path is not None:
+        fig.write_html(str(output_path), include_plotlyjs="cdn")
     return fig
 
 
 def plot_trend_distribution(
     trends_df: pd.DataFrame,
     ct_label: str,
-    output_path: Path,
+    output_path: Optional[Path],
 ) -> go.Figure:
     """Histogram of linear trend slopes."""
     fig = go.Figure()
@@ -326,5 +327,6 @@ def plot_trend_distribution(
         yaxis_title="Count",
         height=400, width=800,
     )
-    fig.write_html(str(output_path), include_plotlyjs="cdn")
+    if output_path is not None:
+        fig.write_html(str(output_path), include_plotlyjs="cdn")
     return fig
