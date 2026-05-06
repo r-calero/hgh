@@ -52,6 +52,13 @@ DEFAULT_FIGURE_CONFIG: Dict = {
     "zmin": 0.0,
     "zmax": 1.0,
     "vertical_spacing": 0.0,
+
+    # Overview / image mode (all default False/None — no behavior change)
+    "hide_row_labels": False,   # suppress y-axis tick labels; auto-shrinks left margin
+    "hide_colorbar": False,     # suppress colorbars on all traces
+    "hide_macro_labels": False, # skip right-side macro name annotations
+    "static_plot": False,       # write HTML with staticPlot:true (non-interactive)
+    "detail_link": None,        # URL/path opened on click; also triggers legend injection
 }
 
 DEFAULT_COLORSCALES = [
@@ -78,6 +85,65 @@ class _MacroRowData:
     row_labels: List[str]
     z_list: List[pd.DataFrame]
     colorscale: str
+
+
+# ============================================================================
+# OVERVIEW HELPERS
+# ============================================================================
+
+def _sample_colorscale_color(colorscale: str, val: float = 0.75) -> str:
+    """Return a CSS color sampled at ``val`` from a named Plotly colorscale."""
+    try:
+        import plotly.colors as pc
+        return pc.sample_colorscale(colorscale, [val])[0]
+    except Exception:
+        return "#888888"
+
+
+def _build_overview_script(
+    detail_link: Optional[str],
+    legend_entries: List[Tuple[str, str]],
+) -> str:
+    """
+    Return a JS post_script for overview HTML files.
+
+    Adds a click-to-open handler when ``detail_link`` is provided, and injects
+    an HTML color legend below the figure when ``legend_entries`` is non-empty.
+    """
+    parts: List[str] = []
+
+    if detail_link:
+        safe = detail_link.replace("'", "\\'")
+        parts.append(
+            "(function(){"
+            "var d=document.querySelector('.js-plotly-plot');"
+            "if(!d)return;"
+            "d.style.cursor='pointer';"
+            "d.title='Click to open interactive view';"
+            f"d.addEventListener('click',function(){{window.open('{safe}','_blank');}});"
+            "})();"
+        )
+
+    if legend_entries:
+        items = "".join(
+            f"<li style='display:flex;align-items:center;gap:5px;margin:2px 0'>"
+            f"<span style='display:inline-block;width:11px;height:11px;"
+            f"background:{color};border-radius:2px;flex-shrink:0'></span>"
+            f"<span style='font-size:10px;color:#333'>{name}</span></li>"
+            for name, color in legend_entries
+        )
+        parts.append(
+            "(function(){"
+            "var d=document.querySelector('.js-plotly-plot');"
+            "if(!d)return;"
+            "var lg=document.createElement('div');"
+            "lg.style.cssText='font-family:sans-serif;margin-top:4px;padding:2px 6px';"
+            f"lg.innerHTML=\"<ul style='list-style:none;margin:0;padding:0'>{items}</ul>\";"
+            "d.parentNode.insertBefore(lg,d.nextSibling);"
+            "})();"
+        )
+
+    return "\n".join(parts)
 
 
 # ============================================================================
@@ -162,6 +228,11 @@ class StackedHeatmapFigure:
         # Tick font sizing
         x_tickfont_size: Optional[int] = None,
         y_tickfont_size: Optional[int] = None,
+
+        # Overview / image mode
+        hide_row_labels: bool = False,
+        hide_colorbar: bool = False,
+        hide_macro_labels: bool = False,
     ) -> None:
         if label_mode not in {"center", "top"}:
             raise ValueError("label_mode must be 'center' or 'top'")
@@ -211,6 +282,9 @@ class StackedHeatmapFigure:
         self.y_ticklabel_standoff = int(y_ticklabel_standoff)
         self.x_tickfont_size = int(x_tickfont_size) if x_tickfont_size is not None else None
         self.y_tickfont_size = int(y_tickfont_size) if y_tickfont_size is not None else None
+        self.hide_row_labels = bool(hide_row_labels)
+        self.hide_colorbar = bool(hide_colorbar)
+        self.hide_macro_labels = bool(hide_macro_labels)
 
         self._traces: List[_TraceSpec] = []
         self._fig: Optional[go.Figure] = None
@@ -287,6 +361,7 @@ class StackedHeatmapFigure:
                         "Value: %{z:.4f}<br><extra>%{fullData.name}</extra>"
                     ),
                     name=t.name,
+                    showscale=not self.hide_colorbar,
                     colorbar=dict(
                         title="", len=0.8,
                         thickness=self.colorbar_thickness,
@@ -338,6 +413,12 @@ class StackedHeatmapFigure:
             margin=self.margin,
         )
 
+        if self.hide_row_labels:
+            fig.update_yaxes(showticklabels=False)
+            compact_margin = dict(self.margin)
+            compact_margin["l"] = min(compact_margin.get("l", 90), 10)
+            fig.update_layout(margin=compact_margin)
+
         for idx, t in enumerate(self._traces):
             # Pad y labels when standoff is not supported
             if not standoff_ok and self.y_ticklabel_standoff > 0:
@@ -370,6 +451,9 @@ class StackedHeatmapFigure:
                 y_label = y_center
                 yanchor = "middle"
 
+            if self.hide_macro_labels:
+                continue
+
             orientation = self._resolve_orientation(t)
             label_font_size = self.y_tickfont_size or self.x_tickfont_size or 10
             fig.add_annotation(
@@ -393,14 +477,40 @@ class StackedHeatmapFigure:
             self.build()
         self._fig.show()
 
-    def to_html(self, *, auto_open: bool = False, include_plotlyjs: str = "cdn") -> Path:
+    def to_html(
+        self,
+        *,
+        auto_open: bool = False,
+        include_plotlyjs: str = "cdn",
+        static_plot: bool = False,
+        detail_link: Optional[str] = None,
+    ) -> Path:
         if self.html_path is None:
             raise RuntimeError("html_path was not set. Pass html_path= to the constructor.")
         if self._fig is None:
             self.build()
         self.html_path.parent.mkdir(parents=True, exist_ok=True)
-        self._fig.write_html(str(self.html_path), include_plotlyjs=include_plotlyjs, auto_open=auto_open)
+        config: Dict = {"staticPlot": True} if static_plot else {}
+        show_legend = self.hide_macro_labels or self.hide_colorbar
+        post = _build_overview_script(
+            detail_link,
+            self._legend_entries() if show_legend else [],
+        ) or None
+        self._fig.write_html(
+            str(self.html_path),
+            include_plotlyjs=include_plotlyjs,
+            auto_open=auto_open,
+            config=config,
+            post_script=post,
+        )
         return self.html_path
+
+    def _legend_entries(self) -> List[Tuple[str, str]]:
+        """Return (macro_name, css_color) pairs for the HTML legend."""
+        return [
+            (t.name, _sample_colorscale_color(t.colorscale))
+            for t in self._traces
+        ]
 
     def figure(self) -> go.Figure:
         if self._fig is None:
@@ -519,6 +629,9 @@ class ComparisonHeatmapFigure:
         char_w = cfg.get("char_width_px", 7)
         label_orientation_mode = cfg.get("label_orientation", "auto")
         margin = cfg.get("margin", {"l": 90, "r": 235, "t": 130, "b": 35})
+        hide_row_labels  = bool(cfg.get("hide_row_labels", False))
+        hide_colorbar    = bool(cfg.get("hide_colorbar", False))
+        hide_macro_labels = bool(cfg.get("hide_macro_labels", False))
 
         matrix_width = len(common_cols) * cell_w
         total_matrix_width = n_matrices * matrix_width + (n_matrices - 1) * self.comparison_gap_px
@@ -578,12 +691,12 @@ class ComparisonHeatmapFigure:
                             f"<extra>{row_data.macro}</extra>"
                         ),
                         name=row_data.macro,
-                        showscale=show_colorbar,
+                        showscale=show_colorbar and not hide_colorbar,
                         colorbar=dict(
                             title="",
                             thickness=cfg.get("colorbar_thickness", 12),
                             x=1.02, len=0.8, outlinewidth=0,
-                        ) if show_colorbar else None,
+                        ) if (show_colorbar and not hide_colorbar) else None,
                     ),
                     row=row_idx, col=col_idx,
                 )
@@ -605,6 +718,12 @@ class ComparisonHeatmapFigure:
             fig.update_yaxes(**y_kw, row=row, col=1)
             for col in range(2, n_matrices + 1):
                 fig.update_yaxes(showticklabels=False, row=row, col=col)
+
+        if hide_row_labels:
+            fig.update_yaxes(showticklabels=False)
+            compact_margin = dict(margin)
+            compact_margin["l"] = min(compact_margin.get("l", 90), 10)
+            margin = compact_margin
 
         total_rows = sum(row_counts)
         # +10: rotated x-axis tick labels; +20: make_subplots subplot title row.
@@ -666,6 +785,9 @@ class ComparisonHeatmapFigure:
             else:
                 orientation = label_orientation_mode
 
+            if hide_macro_labels:
+                continue
+
             label_font_size = cfg.get("y_tickfont_size") or cfg.get("x_tickfont_size") or 10
             fig.add_annotation(
                 x=colorbar_x_pos, y=y_label,
@@ -701,14 +823,38 @@ class ComparisonHeatmapFigure:
         *,
         auto_open: bool = False,
         include_plotlyjs: str = "cdn",
+        static_plot: bool = False,
+        detail_link: Optional[str] = None,
     ) -> Path:
         """Write the figure to an HTML file."""
         if self._fig is None:
             self.build()
         out = Path(path)
         out.parent.mkdir(parents=True, exist_ok=True)
-        self._fig.write_html(str(out), include_plotlyjs=include_plotlyjs, auto_open=auto_open)
+        config: Dict = {"staticPlot": True} if static_plot else {}
+        show_legend = (
+            self._cfg.get("hide_macro_labels", False)
+            or self._cfg.get("hide_colorbar", False)
+        )
+        post = _build_overview_script(
+            detail_link,
+            self._legend_entries() if show_legend else [],
+        ) or None
+        self._fig.write_html(
+            str(out),
+            include_plotlyjs=include_plotlyjs,
+            auto_open=auto_open,
+            config=config,
+            post_script=post,
+        )
         return out
+
+    def _legend_entries(self) -> List[Tuple[str, str]]:
+        """Return (macro_name, css_color) pairs for the HTML legend."""
+        return [
+            (r.macro, _sample_colorscale_color(r.colorscale))
+            for r in self._rows
+        ]
 
     def _resolve_columns(self) -> List[str]:
         all_col_sets: List[List[str]] = []
@@ -916,6 +1062,9 @@ def plot_hierarchical_heatmap(
         x_tickfont_size=cfg.get("x_tickfont_size"),
         y_tickfont_size=cfg.get("y_tickfont_size"),
         y_ticklabel_standoff=cfg.get("y_ticklabel_standoff", 6),
+        hide_row_labels=cfg.get("hide_row_labels", False),
+        hide_colorbar=cfg.get("hide_colorbar", False),
+        hide_macro_labels=cfg.get("hide_macro_labels", False),
     )
 
     for macro in selected_macros:
@@ -944,7 +1093,11 @@ def plot_hierarchical_heatmap(
     fig = fig_builder.build()
 
     if output_html:
-        fig_builder.to_html(auto_open=auto_open)
+        fig_builder.to_html(
+            auto_open=auto_open,
+            static_plot=cfg.get("static_plot", False),
+            detail_link=cfg.get("detail_link"),
+        )
 
     return fig if return_figure else None
 
@@ -1088,7 +1241,12 @@ def plot_hierarchical_heatmap_comparison(
     fig = fig_builder.build()
 
     if output_html:
-        fig_builder.to_html(output_html, auto_open=auto_open)
+        fig_builder.to_html(
+            output_html,
+            auto_open=auto_open,
+            static_plot=cfg.get("static_plot", False),
+            detail_link=cfg.get("detail_link"),
+        )
 
     return fig if return_figure else None
 

@@ -1,13 +1,14 @@
 """
 High-level pipeline and analysis interfaces for the hghm package.
 
-Registered entry point:
-  hghm-run = "hghm.main:main"
+Importable as a library:
+  from hghm.main import build_grid_heatmap, run_temporal_analysis
+
+CLI entry point: hghm.cli (Typer-based).
 """
 
 from __future__ import annotations
 
-import argparse
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Union
 
@@ -379,47 +380,3 @@ def run_delta_analysis(
     return data
 
 
-def main() -> None:
-    """Command-line entry point for the full heatmap pipeline."""
-    parser = argparse.ArgumentParser(
-        description="Build a hierarchical grid heatmap from a workbook and taxonomy."
-    )
-    parser.add_argument(
-        "--excel", required=True, help="Path to the evolution workbook (.xlsx)"
-    )
-    parser.add_argument("--taxonomy", required=True, help="Path to the taxonomy CSV")
-    parser.add_argument(
-        "--output", default=None,
-        help="Output HTML path (omit to display in browser)",
-    )
-    parser.add_argument(
-        "--measure", required=True, choices=["production", "impact", "both"]
-    )
-    parser.add_argument(
-        "--normalization", default="auto",
-        help="Normalization mode (default: auto)",
-    )
-    parser.add_argument("--title", default=None, help="Figure title")
-    parser.add_argument("--period-start", default=None, help="First period to include")
-    parser.add_argument("--period-end", default=None, help="Last period to include")
-    parser.add_argument(
-        "--leaf-level", default="micro",
-        help="Leaf level in workbook data (default: micro)",
-    )
-    args = parser.parse_args()
-
-    result = build_grid_heatmap(
-        excel_path=args.excel,
-        classification_csv=args.taxonomy,
-        out_html=args.output,
-        measure=args.measure,
-        normalization=args.normalization,
-        title=args.title,
-        period_start=args.period_start,
-        period_end=args.period_end,
-        leaf_level_in_data=args.leaf_level,
-    )
-
-    for kind, value in result.items():
-        if isinstance(value, Path):
-            print(f"  saved: {value}")

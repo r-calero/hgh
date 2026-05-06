@@ -30,6 +30,7 @@ dependencies = [
     "plotly",
     "openpyxl",
     "scipy",
+    "typer",
 ]
 
 [project.optional-dependencies]
@@ -39,10 +40,7 @@ dev = ["pytest", "dash"]
 Repository = "https://github.com/rcalero/hghm"
 
 [project.scripts]
-hghm-run         = "hghm.main:main"
-hghm-temporal    = "hghm.analytics._cli:temporal_main"
-hghm-persistence = "hghm.analytics._cli:persistence_main"
-hghm-delta       = "hghm.analytics._cli:delta_main"
+hghm = "hghm.cli:app"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/hghm"]
