@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 from pathlib import Path
@@ -18,19 +19,22 @@ _COUNTRY_THESAURUS: dict[str, str] = {
     'CA 92664': 'USA',
 }
 
-# VOSviewer-compatible cluster colour palette (cluster 0 = unclassified)
+# Sentinel used for "Not Classified" nodes (0 is not accepted by VOSviewer)
+_UNCLASSIFIED_CLUSTER = 1000
+
+# VOSviewer-compatible cluster colour palette (1000 = unclassified / Not Classified)
 VOS_CLUSTER_COLORS: dict[int, str] = {
-    0:  "#D9D9D9",
-    1:  "#1F5AA6",
-    2:  "#D62728",
-    3:  "#2E7D32",
-    4:  "#7B3294",
-    5:  "#E66101",
-    6:  "#555555",
-    7:  "#8A9A22",
-    8:  "#C51B7D",
-    9:  "#4C78A8",
-    10: "#006D6F",
+    1000: "#D9D9D9",
+    1:    "#1F5AA6",
+    2:    "#D62728",
+    3:    "#2E7D32",
+    4:    "#7B3294",
+    5:    "#E66101",
+    6:    "#555555",
+    7:    "#8A9A22",
+    8:    "#C51B7D",
+    9:    "#4C78A8",
+    10:   "#006D6F",
 }
 
 
@@ -66,18 +70,18 @@ def _norm_country(cu: str) -> str:
     return cu
 
 
-def _cluster_from_meso(meso: str):
+def _cluster_from_meso(meso: str) -> int:
     if not meso or 'Not Classified' in meso:
-        return 0
+        return _UNCLASSIFIED_CLUSTER
     m = re.match(r'^\d+\.(\d+)', meso)
-    return m.group(1) if m else 0
+    return int(m.group(1)) if m else _UNCLASSIFIED_CLUSTER
 
 
-def _cluster_from_macro(macro: str):
+def _cluster_from_macro(macro: str) -> int:
     if not macro or 'Not Classified' in macro:
-        return 0
+        return _UNCLASSIFIED_CLUSTER
     m = re.match(r'^(\d+)', macro)
-    return m.group(1) if m else 0
+    return int(m.group(1)) if m else _UNCLASSIFIED_CLUSTER
 
 
 def _network_node_id(label: str, prefix: str = '') -> str:
@@ -198,6 +202,67 @@ def _to_rows(result: dict) -> list[dict]:
     return rows
 
 
+_GOLDEN_ANGLE = math.pi * (3.0 - math.sqrt(5.0))  # ≈ 2.399 rad
+
+
+def _radial_positions(
+    indicator_rows: list[dict],
+    *,
+    R: float = 10.0,
+    r_spread: float = 1.5,
+) -> dict[str, tuple[float, float]]:
+    """
+    Compute (x, y) for each node using a radial-cluster layout.
+
+    Clusters 1-10 are distributed evenly around a circle of radius *R*.
+    Within each cluster nodes are arranged in a golden-angle spiral sorted
+    by n_documents descending, so the most active topics sit closest to the
+    cluster centre.  The unclassified cluster (1000) is placed at a fixed
+    position below the ego node.
+
+    Returns a dict mapping node label → (x, y).  The ego node is not
+    included (it is always placed at (0, 0) by the caller).
+    """
+    # Group nodes by cluster, skip "Not Classified" label
+    clusters: dict[int, list[dict]] = {}
+    for node in indicator_rows:
+        if node['label'] == 'Not Classified':
+            continue
+        c = int(node['macro_topic_cluster'])
+        clusters.setdefault(c, []).append(node)
+
+    # Sort nodes within each cluster by n_documents descending
+    for c in clusters:
+        clusters[c].sort(key=lambda n: n['n_documents'], reverse=True)
+
+    # Determine ordered cluster ids (exclude unclassified sentinel)
+    ordered = sorted(c for c in clusters if c != _UNCLASSIFIED_CLUSTER)
+    n_clusters = len(ordered)
+
+    # Pre-compute cluster centres
+    centres: dict[int, tuple[float, float]] = {}
+    for i, c in enumerate(ordered):
+        angle = 2.0 * math.pi * i / max(n_clusters, 1)
+        centres[c] = (R * math.cos(angle), R * math.sin(angle))
+
+    # Unclassified cluster: fixed position below
+    if _UNCLASSIFIED_CLUSTER in clusters:
+        centres[_UNCLASSIFIED_CLUSTER] = (0.0, -(R * 1.5))
+
+    positions: dict[str, tuple[float, float]] = {}
+    for c, nodes in clusters.items():
+        cx, cy = centres[c]
+        for idx, node in enumerate(nodes):
+            r = r_spread * math.sqrt(idx + 1)
+            theta = idx * _GOLDEN_ANGLE
+            positions[node['label']] = (
+                round(cx + r * math.cos(theta), 4),
+                round(cy + r * math.sin(theta), 4),
+            )
+
+    return positions
+
+
 # Empty DataFrame used as a placeholder for years with no records
 _EMPTY_DF = pd.DataFrame(columns=[
     'label', 'ave_cited', 'ave_authors', 'ave_references',
@@ -316,7 +381,13 @@ def build_egonet(
     destination: str,
     total_documents: int,
 ) -> None:
-    """Write an ego-network JSON file from *indicator_rows*."""
+    """Write an ego-network JSON file from *indicator_rows*.
+
+    Alter nodes are positioned using a radial-cluster layout: each macro
+    cluster occupies a fixed angular sector around the ego, and nodes within
+    a cluster are arranged in a golden-angle spiral sorted by document count
+    descending.  Cluster 1000 (Not Classified) is placed below the ego.
+    """
     main_node_id = _network_node_id(ego_label, prefix='MCT.')
     display_label = ego_label if ego_label.startswith('MCT - ') else f'MCT - {ego_label}'
     network: dict = {'network': {'items': [], 'links': []}}
@@ -324,7 +395,7 @@ def build_egonet(
     network['network']['items'].append({
         'id': main_node_id,
         'label': display_label,
-        'x': 0, 'y': 0, 'cluster': 0,
+        'x': 0, 'y': 0, 'cluster': _UNCLASSIFIED_CLUSTER,
         'weights': {'WoS Categories': 0, 'Document Types': 0, 'Documents': total_documents},
         'scores': {
             'Ave. citations': 0, 'Ave. authorships': 0, 'Ave. references': 0,
@@ -333,15 +404,17 @@ def build_egonet(
         },
     })
 
-    for y_pos, node in enumerate(
-        [n for n in indicator_rows if n['label'] != 'Not Classified'],
-        start=1,
-    ):
+    positions = _radial_positions(indicator_rows)
+
+    for node in indicator_rows:
+        if node['label'] == 'Not Classified':
+            continue
         node_id = _network_node_id(node['label'])
+        x, y = positions.get(node['label'], (0.0, 0.0))
         network['network']['items'].append({
             'id': node_id,
             'label': node['label'],
-            'x': 0, 'y': y_pos,
+            'x': x, 'y': y,
             'cluster': node['macro_topic_cluster'],
             'weights': {
                 'WoS Categories': node['n_wos_categories'],
