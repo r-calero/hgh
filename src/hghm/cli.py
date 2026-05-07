@@ -5,23 +5,27 @@ Entry point registered in pyproject.toml:
 
 Commands
 --------
-  hghm heatmap   -- build a hierarchical heatmap from a workbook + taxonomy
-  hghm analytics temporal  -- temporal dynamics analysis
-  hghm analytics persist   -- persistence analysis
-  hghm analytics delta     -- delta analysis between two matrices
+  hghm heatmap          -- build a hierarchical heatmap from a workbook + taxonomy
+  hghm analytics ...    -- temporal / persistence / delta analysis
+  hghm wos merge        -- merge WoS split files
+  hghm wos label        -- label merged file with taxonomy topics
+  hghm wos indicators   -- compute yearly bibliometric indicators
+  hghm wos build-wb     -- convert indicators output to EvolutionWorkbook Excel
 """
 
 from __future__ import annotations
 
 from pathlib import Path
-from typing import List, Optional
+from typing import Optional
 
 import typer
 
 from hghm.analytics.cli import app as analytics_app
+from hghm.io.wos.cli import app as wos_app
 
 app = typer.Typer(help="hghm — Hierarchical Grid Heatmap toolkit.")
 app.add_typer(analytics_app, name="analytics")
+app.add_typer(wos_app, name="wos")
 
 
 @app.command("heatmap")

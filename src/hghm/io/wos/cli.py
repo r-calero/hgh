@@ -1,0 +1,145 @@
+"""Typer CLI commands for WoS file processing (merge, label, indicators, build-wb)."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Optional
+
+import typer
+
+app = typer.Typer(help="WoS plain-text file processing pipeline.")
+
+
+@app.command("merge")
+def merge(
+    folder: Path = typer.Option(..., "-f", "--folder", help="Folder containing WoS split files"),
+    prefix: str = typer.Option("papers", help="Filename prefix: papers or citing"),
+    pattern: str = typer.Option("", help="Optional glob pattern (overrides --prefix)"),
+    output: str = typer.Option("", help="Output filename (default: <prefix>_all_articles.txt)"),
+    force: bool = typer.Option(False, help="Overwrite output if it already exists"),
+    dry_run: bool = typer.Option(False, help="Report without writing any files"),
+) -> None:
+    """Merge and deduplicate WoS split files from a folder."""
+    from hghm.io.wos.merge import merge_folder
+
+    try:
+        destination, n_unique, n_total = merge_folder(
+            folder,
+            prefix=prefix,
+            pattern=pattern,
+            output=output,
+            force=force,
+            dry_run=dry_run,
+        )
+    except (FileExistsError, FileNotFoundError) as exc:
+        typer.echo(str(exc))
+        raise typer.Exit(1)
+
+    dupes = n_total - n_unique
+    typer.echo(f"Sources scanned : {folder}")
+    typer.echo(f"Records unique  : {n_unique:,} / {n_total:,} seen / {dupes:,} duplicates")
+    if dry_run:
+        typer.echo("[dry-run] No files were written.")
+    else:
+        typer.echo(f"Merged file     → {destination}")
+
+
+@app.command("label")
+def label(
+    folder: Path = typer.Option(..., "-f", "--folder", help="Folder containing the merged WoS file"),
+    target: str = typer.Option("papers", help="Which file to label: papers or citing"),
+    ct_file: Optional[Path] = typer.Option(None, "--ct-file", help="CSV: Accession Number → Research Area"),
+    taxonomy_file: Path = typer.Option(..., "--taxonomy-file", help="CSV: Micro_Topic, Meso_Topic, Macro_Topic"),
+    default_topic: str = typer.Option("", "--default-topic", help="Apply this micro topic to every record"),
+    output: Optional[Path] = typer.Option(None, "-o", "--output", help="Output path (default: <source>_labeled.txt)"),
+    force: bool = typer.Option(False, help="Overwrite output if it already exists"),
+) -> None:
+    """Label a merged WoS file with citation-topic taxonomy fields (AT/ET/IT)."""
+    from hghm.io.wos.label import label_file
+
+    filename = (
+        'papers_all_articles.txt'
+        if target == 'papers'
+        else 'citing_papers_all_articles.txt'
+    )
+    source = folder / filename
+
+    try:
+        output_path, n_labeled, n_not_labeled = label_file(
+            source=source,
+            taxonomy=taxonomy_file,
+            ct_file=ct_file,
+            default_topic=default_topic,
+            output=output,
+            force=force,
+        )
+    except (FileNotFoundError, FileExistsError, ValueError) as exc:
+        typer.echo(str(exc))
+        raise typer.Exit(1)
+
+    typer.echo(f"Labeled         : {n_labeled:,} records")
+    if n_not_labeled:
+        typer.echo(f"Not labeled     : {n_not_labeled:,} records (see _not_labeled.json)")
+    typer.echo(f"Labeled file    → {output_path}")
+
+
+@app.command("indicators")
+def indicators(
+    folder: Path = typer.Option(..., "-f", "--folder", help="Folder containing the labeled WoS file"),
+    period: str = typer.Option(..., "-p", "--period", help="Period: start_year-end_year"),
+    ego_label: str = typer.Option(..., "--ego-label", help="Label for the synthetic ego node"),
+    target: str = typer.Option("citing", help="Which labeled file to process: papers or citing"),
+    input_file: Optional[Path] = typer.Option(None, "-i", "--input-file", help="Explicit labeled file path"),
+    cumulative: bool = typer.Option(False, help="Accumulate records up to each year"),
+    output_dir: Optional[Path] = typer.Option(None, "-o", "--output-dir", help="Output directory (default: folder)"),
+) -> None:
+    """Compute yearly bibliometric indicators and ego-networks from a labeled WoS file."""
+    from hghm.io.wos.indicators import compute_indicators
+
+    prefix = 'papers_all_articles' if target == 'papers' else 'citing_papers_all_articles'
+    labeled_file = input_file or (folder / f'{prefix}_labeled.txt')
+    out = output_dir or folder
+
+    try:
+        summary = compute_indicators(
+            labeled_file=labeled_file,
+            output_dir=out,
+            period=period,
+            ego_label=ego_label,
+            target_prefix=prefix,
+            cumulative=cumulative,
+        )
+    except FileNotFoundError as exc:
+        typer.echo(str(exc))
+        raise typer.Exit(1)
+
+    typer.echo(f"Years processed : {len(summary)}")
+    typer.echo(f"Output          → {out / 'stats'}")
+
+
+@app.command("build-wb")
+def build_wb(
+    output: Path = typer.Option(..., "-o", "--output", help="Output .xlsx path"),
+    production_stats: Optional[Path] = typer.Option(None, "--production", help="stats/ dir from indicators (papers)"),
+    impact_stats: Optional[Path] = typer.Option(None, "--impact", help="stats/ dir from indicators (citing)"),
+    period: Optional[str] = typer.Option(None, "-p", "--period", help="Filter: start_year-end_year"),
+) -> None:
+    """Convert indicators stats/ output into an EvolutionWorkbook-compatible Excel file."""
+    from hghm.io.wos.workbook import indicators_to_workbook
+
+    if not production_stats and not impact_stats:
+        typer.echo("Error: provide --production and/or --impact stats directory.")
+        raise typer.Exit(1)
+
+    try:
+        result = indicators_to_workbook(
+            output_xlsx=output,
+            production_stats_dir=production_stats,
+            impact_stats_dir=impact_stats,
+            period=period,
+        )
+    except (ValueError, FileNotFoundError) as exc:
+        typer.echo(str(exc))
+        raise typer.Exit(1)
+
+    typer.echo(f"Workbook        → {result}")
