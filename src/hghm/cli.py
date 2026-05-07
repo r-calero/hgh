@@ -28,7 +28,7 @@ app.add_typer(analytics_app, name="analytics")
 app.add_typer(wos_app, name="wos")
 
 
-@app.command("heatmap")
+@app.command("heneh", help="Build a Hierarchical Ego-Network Evolution Heatmap from a workbook and taxonomy.")
 def heatmap(
     excel: Path = typer.Option(..., help="Path to the evolution workbook (.xlsx)"),
     taxonomy: Path = typer.Option(..., help="Path to the taxonomy CSV"),
@@ -43,7 +43,7 @@ def heatmap(
     row_level: str = typer.Option("meso", help="Row-level grouping column"),
     auto_open: bool = typer.Option(False, help="Open HTML in browser after saving"),
 ) -> None:
-    """Build a hierarchical heatmap from a workbook and taxonomy."""
+    """Build a Hierarchical Ego-Network Evolution Heatmap from a workbook and taxonomy."""
     from hghm.main import build_grid_heatmap
 
     results = build_grid_heatmap(
