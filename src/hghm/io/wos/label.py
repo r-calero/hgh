@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Union
 
 import pandas as pd
+from rich.progress import track
 
 
 def label_file(
@@ -96,10 +97,12 @@ def label_file(
     records_labeled: dict[str, dict] = {}
     not_labeled: list[str] = []
 
-    with open(source, 'r', encoding='utf-8-sig') as fh_in, \
-         open(output_path, 'w', encoding='utf-8') as fh_out:
+    with open(source, 'r', encoding='utf-8-sig') as fh_in:
+        lines = fh_in.readlines()
 
-        for line in fh_in:
+    with open(output_path, 'w', encoding='utf-8') as fh_out:
+
+        for line in track(lines, description="Labeling records..."):
             fh_out.write(line)
             m = re.match(r'^UT\s(WOS:\w+)', line)
             if not m:

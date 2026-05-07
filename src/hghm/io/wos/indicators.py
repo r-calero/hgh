@@ -11,6 +11,8 @@ from typing import Union
 
 import pandas as pd
 
+from rich.progress import track
+
 from hghm.io.wos.reader import parse_wos_file, parse_c1
 
 # Minimal country normalisation table (extend as needed)
@@ -316,14 +318,13 @@ def compute_indicators(
     rows_summary: list[dict] = []
     cumulative_seen: set[str] = set()
 
-    for year in range(start_year, end_year + 1):
+    for year in track(range(start_year, end_year + 1), description="Processing years..."):
         if cumulative:
             year_records = [r for r in records if start_year <= (r.get('PY') or 0) <= year]
         else:
             year_records = [r for r in records if r.get('PY') == year]
 
         if not year_records:
-            print(f'[{year}] No records.')
             _EMPTY_DF.to_csv(output_dir / 'stats' / f'df_stats_{year}.csv', index=False)
             _EMPTY_DF.drop(
                 columns=['meso_topic', 'meso_topic_cluster', 'macro_topic', 'macro_topic_cluster']

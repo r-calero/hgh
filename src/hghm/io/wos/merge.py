@@ -8,6 +8,8 @@ import re
 from pathlib import Path
 from typing import Union
 
+from rich.progress import track
+
 
 def _default_output_name(prefix: str) -> str:
     if prefix == 'papers':
@@ -72,7 +74,7 @@ def merge_sources(
     records: list[str] = []
     n_total = 0
 
-    for src in sources:
+    for src in track(sources, description="Merging files..."):
         with open(str(src), encoding='utf-8-sig') as fh:
             content = fh.read()
         for chunk in re.split(r'\nER[ \t]*(?:\n|$)', content):
