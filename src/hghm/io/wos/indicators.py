@@ -18,6 +18,41 @@ _COUNTRY_THESAURUS: dict[str, str] = {
     'CA 92664': 'USA',
 }
 
+# VOSviewer-compatible cluster colour palette (cluster 0 = unclassified)
+VOS_CLUSTER_COLORS: dict[int, str] = {
+    0:  "#D9D9D9",
+    1:  "#1F5AA6",
+    2:  "#D62728",
+    3:  "#2E7D32",
+    4:  "#7B3294",
+    5:  "#E66101",
+    6:  "#555555",
+    7:  "#8A9A22",
+    8:  "#C51B7D",
+    9:  "#4C78A8",
+    10: "#006D6F",
+}
+
+
+def _vos_config() -> dict:
+    return {
+        'color_schemes': {
+            'cluster_colors': [
+                {'cluster': cluster, 'color': color}
+                for cluster, color in VOS_CLUSTER_COLORS.items()
+            ]
+        },
+        'parameters': {
+            'attraction': 2,
+            'repulsion': 1,
+            'largest_component': False,
+            'merge_small_clusters': False,
+            'curved_links': True,
+            'show_info': True,
+            'simple_ui': False,
+        },
+    }
+
 
 # ---------------------------------------------------------------------------
 # Internal helpers
@@ -163,6 +198,15 @@ def _to_rows(result: dict) -> list[dict]:
     return rows
 
 
+# Empty DataFrame used as a placeholder for years with no records
+_EMPTY_DF = pd.DataFrame(columns=[
+    'label', 'ave_cited', 'ave_authors', 'ave_references',
+    'n_documents', 'p_documents', 'n_document_types', 'n_wos_categories',
+    'p_doc_inter_colab', 'meso_topic', 'meso_topic_cluster',
+    'macro_topic', 'macro_topic_cluster',
+])
+
+
 # ---------------------------------------------------------------------------
 # Public API
 # ---------------------------------------------------------------------------
@@ -214,7 +258,11 @@ def compute_indicators(
             year_records = [r for r in records if r.get('PY') == year]
 
         if not year_records:
-            print(f'[{year}] No records, skipping.')
+            print(f'[{year}] No records.')
+            _EMPTY_DF.to_csv(output_dir / 'stats' / f'df_stats_{year}.csv', index=False)
+            _EMPTY_DF.drop(
+                columns=['meso_topic', 'meso_topic_cluster', 'macro_topic', 'macro_topic_cluster']
+            ).to_csv(output_dir / 'stats' / f'som_matrix_stats_{year}.csv', index=False, sep=';')
             rows_summary.append({
                 'year': year, 'n_records': 0, 'n_records_new': 0,
                 'n_records_cumulative': len(cumulative_seen), 'n_topics': 0,
@@ -313,6 +361,8 @@ def build_egonet(
             'target_id': main_node_id,
             'strength': node['n_documents'],
         })
+
+    network['config'] = _vos_config()
 
     with open(destination, 'w', encoding='utf-8') as f:
         json.dump(network, f, indent=4)

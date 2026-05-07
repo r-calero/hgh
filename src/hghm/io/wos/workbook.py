@@ -69,34 +69,55 @@ def _parse_period(period: str) -> tuple[int, int]:
     return int(parts[0]), int(parts[1])
 
 
+_WB_COLUMNS = ['topic', 'count', 'percent']
+_EMPTY_SHEET = pd.DataFrame(columns=_WB_COLUMNS)
+
+
 def _load_stats(
     stats_dir: Union[str, Path],
     start_year: int | None,
     end_year: int | None,
 ) -> list[tuple[int, pd.DataFrame]]:
     """
-    Read all ``df_stats_{year}.csv`` files in *stats_dir* and return
+    Read ``df_stats_{year}.csv`` files from *stats_dir* and return
     ``(year, workbook_df)`` pairs sorted by year.
+
+    When *start_year* and *end_year* are given every year in the range gets an
+    entry — years without a CSV file produce an empty sheet (headers only).
     """
     stats_dir = Path(stats_dir)
-    results: list[tuple[int, pd.DataFrame]] = []
 
-    for csv_path in sorted(stats_dir.glob('df_stats_*.csv')):
+    # Index available CSVs by year
+    available: dict[int, Path] = {}
+    for csv_path in stats_dir.glob('df_stats_*.csv'):
         m = re.search(r'df_stats_(\d{4})\.csv$', csv_path.name)
-        if not m:
-            continue
-        year = int(m.group(1))
-        if start_year is not None and year < start_year:
-            continue
-        if end_year is not None and year > end_year:
-            continue
+        if m:
+            available[int(m.group(1))] = csv_path
 
-        df_raw = pd.read_csv(csv_path)
-        wb_df = pd.DataFrame({
-            'topic':   df_raw['label'],
-            'count':   df_raw['n_documents'],
-            'percent': df_raw['p_documents'],
-        })
-        results.append((year, wb_df))
+    # Determine the set of years to emit
+    if start_year is not None and end_year is not None:
+        years = list(range(start_year, end_year + 1))
+    else:
+        years = sorted(
+            y for y in available
+            if (start_year is None or y >= start_year)
+            and (end_year is None or y <= end_year)
+        )
 
-    return sorted(results, key=lambda t: t[0])
+    results: list[tuple[int, pd.DataFrame]] = []
+    for year in years:
+        if year in available:
+            df_raw = pd.read_csv(available[year])
+            if df_raw.empty:
+                results.append((year, _EMPTY_SHEET.copy()))
+            else:
+                wb_df = pd.DataFrame({
+                    'topic':   df_raw['label'],
+                    'count':   df_raw['n_documents'],
+                    'percent': df_raw['p_documents'],
+                })
+                results.append((year, wb_df))
+        else:
+            results.append((year, _EMPTY_SHEET.copy()))
+
+    return results
