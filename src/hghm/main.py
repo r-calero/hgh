@@ -558,6 +558,9 @@ def build_comparison_heatmap(
     right_measure: Kind = "impact",
     left_label: Optional[str] = None,
     right_label: Optional[str] = None,
+    show_delta: bool = False,
+    delta_label: Optional[str] = None,
+    delta_gap_px: int = 100,
     normalization: str = "coverage",
     title: Optional[str] = None,
     trace_level: str = "macro",
@@ -593,6 +596,15 @@ def build_comparison_heatmap(
         Event types for the left and right panels ("production" or "impact").
     left_label, right_label:
         Panel header labels.  Defaults to the capitalized measure name.
+    show_delta:
+        When True, append a third panel showing Δ = left − right.  The delta
+        column uses a diverging colorscale (RdBu_r, range −1..1) and is
+        separated from the HGHM panels by delta_gap_px.  The HGHM colorbar
+        moves into that wider gap; the delta colorbar appears at the right.
+    delta_label:
+        Header for the delta panel.  Defaults to "Δ (<left> − <right>)".
+    delta_gap_px:
+        Width in pixels of the gap between the HGHM panels and the delta panel.
     align_periods:
         When True (default), trim both matrices to their shared periods.
     (remaining parameters identical to build_grid_heatmap)
@@ -635,7 +647,17 @@ def build_comparison_heatmap(
         matrices.append(mat)
         labels.append(label)
 
+    if show_delta:
+        from hghm.analytics.delta import DeltaAnalyzer
+        delta_mat = DeltaAnalyzer(matrices[0], matrices[1], labels[0], labels[1], 0.0).delta
+        d_lbl = delta_label or f"Δ ({labels[0]} − {labels[1]})"
+        matrices.append(delta_mat)
+        labels.append(d_lbl)
+
     fig_title = title or f"HGHM Comparison — {labels[0]} vs {labels[1]} ({normalization})"
+
+    delta_idx   = len(matrices) - 1 if show_delta else None
+    d_col_cfg   = [None] * (len(matrices) - 1) + [{"colorscale": "RdBu_r", "zmin": -1.0, "zmax": 1.0}] if show_delta else None
 
     fig = plot_hierarchical_heatmap_comparison(
         evolution_matrices=matrices,
@@ -646,6 +668,9 @@ def build_comparison_heatmap(
         meso_level=row_level,
         macro_filter=list(macro_filter) if macro_filter else None,
         colorscales=list(colorscales) if colorscales else None,
+        delta_col=delta_idx,
+        delta_gap_px=delta_gap_px,
+        column_cfg=d_col_cfg,
         figure_kwargs=figure_overrides or {},
         filter_zero_rows=filter_zero_rows,
         align_periods=align_periods,

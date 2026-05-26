@@ -571,16 +571,28 @@ class ComparisonHeatmapFigure:
         column_labels: Sequence[str],
         *,
         comparison_gap_px: int = 60,
+        delta_col: Optional[int] = None,
+        delta_gap_px: int = 100,
+        column_cfg: Optional[List[Optional[Dict]]] = None,
         label_orientation: str = "auto",
         align_periods: bool = False,
         figure_cfg: Optional[Dict] = None,
     ) -> None:
         if label_orientation not in {"auto", "vertical", "horizontal"}:
             raise ValueError("label_orientation must be 'auto', 'vertical', or 'horizontal'")
+        n = len(column_labels)
+        if delta_col is not None and not (0 < delta_col < n):
+            raise ValueError(
+                f"delta_col must be between 1 and {n - 1} (0-based index of the delta column), "
+                f"got {delta_col}"
+            )
 
         self.title = title
         self.column_labels = list(column_labels)
         self.comparison_gap_px = int(comparison_gap_px)
+        self.delta_gap_px = int(delta_gap_px)
+        self._delta_col = delta_col
+        self._column_cfg: List[Optional[Dict]] = list(column_cfg) if column_cfg else [None] * n
         self.align_periods = bool(align_periods)
 
         cfg = DEFAULT_FIGURE_CONFIG.copy()
@@ -623,22 +635,36 @@ class ComparisonHeatmapFigure:
         common_cols = self._resolve_columns()
         n_matrices = len(self.column_labels)
         cfg = self._cfg
+        delta_col = self._delta_col      # 0-based index of the delta column, or None
+        col_cfgs = self._column_cfg      # per-column override dicts
 
         cell_h = cfg.get("cell_height_px", 16)
         cell_w = cfg.get("cell_width_px", cell_h)
         char_w = cfg.get("char_width_px", 7)
         label_orientation_mode = cfg.get("label_orientation", "auto")
         margin = cfg.get("margin", {"l": 90, "r": 235, "t": 130, "b": 35})
-        hide_row_labels  = bool(cfg.get("hide_row_labels", False))
-        hide_colorbar    = bool(cfg.get("hide_colorbar", False))
+        hide_row_labels   = bool(cfg.get("hide_row_labels", False))
+        hide_colorbar     = bool(cfg.get("hide_colorbar", False))
         hide_macro_labels = bool(cfg.get("hide_macro_labels", False))
+        colorbar_thickness = cfg.get("colorbar_thickness", 12)
 
         matrix_width = len(common_cols) * cell_w
-        total_matrix_width = n_matrices * matrix_width + (n_matrices - 1) * self.comparison_gap_px
+
+        # Total content width: wider gap before the delta column when present.
+        if delta_col is not None:
+            n_hghm = delta_col
+            total_content_width = (
+                n_matrices * matrix_width
+                + max(0, n_hghm - 1) * self.comparison_gap_px
+                + self.delta_gap_px
+            )
+        else:
+            total_content_width = n_matrices * matrix_width + (n_matrices - 1) * self.comparison_gap_px
+
         fig_width = int(max(
             cfg.get("min_width_px", 800),
             min(
-                total_matrix_width + margin.get("l", 90) + margin.get("r", 235),
+                total_content_width + margin.get("l", 90) + margin.get("r", 235),
                 cfg.get("max_width_px", 32000),
             ),
         ))
@@ -665,38 +691,75 @@ class ComparisonHeatmapFigure:
                     font=dict(size=header_font_size, family="Arial, sans-serif"),
                 )
 
+        # Override x-axis domains to implement the wider gap before the delta column.
+        if delta_col is not None:
+            plot_area_px = max(fig_width - margin.get("l", 90) - margin.get("r", 235), 1)
+            col_w_frac   = matrix_width / plot_area_px
+            hghm_gap_frac = self.comparison_gap_px / plot_area_px
+            d_gap_frac    = self.delta_gap_px / plot_area_px
+
+            col_lefts: List[float] = []
+            cursor = 0.0
+            for c in range(n_matrices):
+                col_lefts.append(cursor)
+                if c < n_matrices - 1:
+                    cursor += col_w_frac + (d_gap_frac if c == delta_col - 1 else hghm_gap_frac)
+
+            for r in range(1, n_macro_rows + 1):
+                for c_idx, c_left in enumerate(col_lefts):
+                    ax_num  = (r - 1) * n_matrices + (c_idx + 1)
+                    ax_name = "xaxis" if ax_num == 1 else f"xaxis{ax_num}"
+                    getattr(fig.layout, ax_name).domain = [c_left, min(c_left + col_w_frac, 1.0)]
+
+        # ---- Trace loop ----
         for row_idx, row_data in enumerate(self._rows, start=1):
             mesos_display = row_data.row_labels[::-1]
 
             for col_idx, (ct_label, df) in enumerate(
                 zip(self.column_labels, row_data.z_list), start=1
             ):
+                c0 = col_idx - 1
+                c_cfg       = col_cfgs[c0] if c0 < len(col_cfgs) else None
+                c_colorscale = (c_cfg.get("colorscale") if c_cfg else None) or row_data.colorscale
+                c_zmin       = float(c_cfg.get("zmin", 0.0)) if c_cfg else 0.0
+                c_zmax       = float(c_cfg.get("zmax", 1.0)) if c_cfg else 1.0
+
                 z_arr = df.reindex(
                     index=row_data.row_labels, columns=common_cols, fill_value=0.0
                 ).values[::-1, :]
-                z_arr = np.nan_to_num(z_arr, nan=0.0, posinf=1.0, neginf=0.0)
-                z_arr = np.clip(z_arr, 0.0, 1.0)
+                z_arr = np.nan_to_num(z_arr, nan=0.0, posinf=c_zmax, neginf=c_zmin)
+                z_arr = np.clip(z_arr, c_zmin, c_zmax)
 
-                show_colorbar = col_idx == n_matrices
+                # Colorbar visibility:
+                #   delta mode  — HGHM cb on last HGHM col (all rows);
+                #                 delta cb on delta col, first row only (single cb)
+                #   normal mode — cb on rightmost col (all rows)
+                if delta_col is not None:
+                    show_cb = (
+                        (c0 == delta_col - 1) or (c0 == delta_col and row_idx == 1)
+                    ) and not hide_colorbar
+                else:
+                    show_cb = (col_idx == n_matrices) and not hide_colorbar
+
                 fig.add_trace(
                     go.Heatmap(
                         z=z_arr,
                         x=common_cols,
                         y=mesos_display,
-                        colorscale=row_data.colorscale,
-                        zmin=0.0, zmax=1.0,
+                        colorscale=c_colorscale,
+                        zmin=c_zmin, zmax=c_zmax,
                         hovertemplate=(
                             f"<b>{ct_label}</b><br><b>%{{x}}</b><br>"
                             f"<b>%{{y}}</b><br>Value: %{{z:.4f}}"
                             f"<extra>{row_data.macro}</extra>"
                         ),
                         name=row_data.macro,
-                        showscale=show_colorbar and not hide_colorbar,
+                        showscale=show_cb,
                         colorbar=dict(
                             title="",
-                            thickness=cfg.get("colorbar_thickness", 12),
+                            thickness=colorbar_thickness,
                             x=1.02, len=0.8, outlinewidth=0,
-                        ) if (show_colorbar and not hide_colorbar) else None,
+                        ) if show_cb else None,
                     ),
                     row=row_idx, col=col_idx,
                 )
@@ -749,58 +812,130 @@ class ComparisonHeatmapFigure:
             margin=margin,
         )
 
-        colorbar_x_pos = 1.02
-        colorbar_thickness = cfg.get("colorbar_thickness", 12)
-        label_gap = cfg.get("label_gap_px", 42)
+        label_gap  = cfg.get("label_gap_px", 42)
         label_mode = cfg.get("label_mode", "center")
+        tick_fs    = cfg.get("y_tickfont_size") or cfg.get("x_tickfont_size") or 10
+        label_fs   = cfg.get("y_tickfont_size") or cfg.get("x_tickfont_size") or 10
 
-        for row_idx, row_data in enumerate(self._rows, start=1):
-            n_rows = len(row_data.row_labels)
-            axis_idx = (row_idx - 1) * n_matrices + n_matrices
-            yaxis_name = "yaxis" if axis_idx == 1 else f"yaxis{axis_idx}"
-            dom = getattr(fig.layout, yaxis_name).domain
-            y0, y1 = float(dom[0]), float(dom[1])
-            y_center = (y0 + y1) / 2.0
-            subplot_h = max(1e-9, y1 - y0)
+        # ---- Second pass: position colorbars and macro labels ----
 
-            trace_idx = (row_idx - 1) * n_matrices + (n_matrices - 1)
-            cb_len = subplot_h * 0.99
-            tick_fs = cfg.get("y_tickfont_size") or cfg.get("x_tickfont_size") or 10
-            fig.data[trace_idx].update(colorbar=dict(
-                y=y_center, yanchor="middle", len=cb_len,
-                tickfont=dict(size=tick_fs),
-            ))
+        if delta_col is not None:
+            # HGHM colorbars go in the gap; delta colorbar goes at the right.
+            plot_area_px = max(fig_width - margin.get("l", 90) - margin.get("r", 235), 1)
 
-            if label_mode == "top":
-                y_label = y1 - min(0.02, subplot_h * 0.15)
-                yanchor = "top"
-            else:
-                y_label = y_center
-                yanchor = "middle"
+            # Right edge of the last HGHM column (paper coords, row 1).
+            hghm_ax_num  = delta_col  # 1-based column index of the last HGHM col
+            hghm_ax_name = "xaxis" if hghm_ax_num == 1 else f"xaxis{hghm_ax_num}"
+            hghm_right   = float(getattr(fig.layout, hghm_ax_name).domain[1])
+            hghm_cb_x    = hghm_right + 4.0 / plot_area_px   # 4 px padding
 
-            if label_orientation_mode == "auto":
-                label_px = len(row_data.macro) * char_w
-                subplot_px = n_rows * cell_h
-                orientation = "vertical" if label_px <= subplot_px else "horizontal"
-            else:
-                orientation = label_orientation_mode
+            for row_idx, row_data in enumerate(self._rows, start=1):
+                n_rows   = len(row_data.row_labels)
+                ax_idx   = (row_idx - 1) * n_matrices + n_matrices
+                yax_name = "yaxis" if ax_idx == 1 else f"yaxis{ax_idx}"
+                dom      = getattr(fig.layout, yax_name).domain
+                y0, y1   = float(dom[0]), float(dom[1])
+                y_center = (y0 + y1) / 2.0
+                subplot_h = max(1e-9, y1 - y0)
+                cb_len    = subplot_h * 0.99
 
-            if hide_macro_labels:
-                continue
+                # Reposition HGHM colorbar into the gap.
+                hghm_trace_idx = (row_idx - 1) * n_matrices + (delta_col - 1)
+                fig.data[hghm_trace_idx].update(colorbar=dict(
+                    x=hghm_cb_x,
+                    y=y_center, yanchor="middle", len=cb_len,
+                    tickfont=dict(size=tick_fs), outlinewidth=0,
+                ))
 
-            label_font_size = cfg.get("y_tickfont_size") or cfg.get("x_tickfont_size") or 10
-            fig.add_annotation(
-                x=colorbar_x_pos, y=y_label,
-                xref="paper", yref="paper",
-                text=row_data.macro,
-                showarrow=False,
-                textangle=90 if orientation == "vertical" else 0,
-                xanchor="left",
-                yanchor=yanchor,
-                align="center" if orientation == "vertical" else "left",
-                xshift=colorbar_thickness + label_gap,
-                font=dict(size=label_font_size),
-            )
+                if hide_macro_labels:
+                    continue
+
+                if label_mode == "top":
+                    y_label   = y1 - min(0.02, subplot_h * 0.15)
+                    yanchor   = "top"
+                else:
+                    y_label   = y_center
+                    yanchor   = "middle"
+
+                if label_orientation_mode == "auto":
+                    orientation = (
+                        "vertical"
+                        if len(row_data.macro) * char_w <= n_rows * cell_h
+                        else "horizontal"
+                    )
+                else:
+                    orientation = label_orientation_mode
+
+                fig.add_annotation(
+                    x=hghm_cb_x, y=y_label,
+                    xref="paper", yref="paper",
+                    text=row_data.macro, showarrow=False,
+                    textangle=90 if orientation == "vertical" else 0,
+                    xanchor="left", yanchor=yanchor,
+                    align="center" if orientation == "vertical" else "left",
+                    xshift=colorbar_thickness + label_gap,
+                    font=dict(size=label_fs),
+                )
+
+            # Single delta colorbar spanning the full vertical range.
+            if not hide_colorbar:
+                delta_trace_idx = delta_col  # row 1 (0-based): (1-1)*n + delta_col
+                fig.data[delta_trace_idx].update(colorbar=dict(
+                    x=1.02,
+                    y=0.5, yanchor="middle", len=0.9,
+                    title=dict(text="Δ", side="right"),
+                    tickfont=dict(size=tick_fs),
+                    outlinewidth=0, thickness=colorbar_thickness,
+                ))
+
+        else:
+            # Original behavior: single colorbar stack at x=1.02 (rightmost column).
+            colorbar_x_pos = 1.02
+            for row_idx, row_data in enumerate(self._rows, start=1):
+                n_rows   = len(row_data.row_labels)
+                ax_idx   = (row_idx - 1) * n_matrices + n_matrices
+                yax_name = "yaxis" if ax_idx == 1 else f"yaxis{ax_idx}"
+                dom      = getattr(fig.layout, yax_name).domain
+                y0, y1   = float(dom[0]), float(dom[1])
+                y_center = (y0 + y1) / 2.0
+                subplot_h = max(1e-9, y1 - y0)
+
+                trace_idx = (row_idx - 1) * n_matrices + (n_matrices - 1)
+                cb_len    = subplot_h * 0.99
+                fig.data[trace_idx].update(colorbar=dict(
+                    y=y_center, yanchor="middle", len=cb_len,
+                    tickfont=dict(size=tick_fs),
+                ))
+
+                if label_mode == "top":
+                    y_label = y1 - min(0.02, subplot_h * 0.15)
+                    yanchor = "top"
+                else:
+                    y_label = y_center
+                    yanchor = "middle"
+
+                if label_orientation_mode == "auto":
+                    orientation = (
+                        "vertical"
+                        if len(row_data.macro) * char_w <= n_rows * cell_h
+                        else "horizontal"
+                    )
+                else:
+                    orientation = label_orientation_mode
+
+                if hide_macro_labels:
+                    continue
+
+                fig.add_annotation(
+                    x=colorbar_x_pos, y=y_label,
+                    xref="paper", yref="paper",
+                    text=row_data.macro, showarrow=False,
+                    textangle=90 if orientation == "vertical" else 0,
+                    xanchor="left", yanchor=yanchor,
+                    align="center" if orientation == "vertical" else "left",
+                    xshift=colorbar_thickness + label_gap,
+                    font=dict(size=label_fs),
+                )
 
         self._fig = fig
         return fig
@@ -1116,6 +1251,9 @@ def plot_hierarchical_heatmap_comparison(
     macro_filter: Optional[List[str]] = None,
     colorscales: Optional[List[str]] = None,
     comparison_gap_px: int = 60,
+    delta_col: Optional[int] = None,
+    delta_gap_px: int = 100,
+    column_cfg: Optional[List[Optional[Dict]]] = None,
     figure_kwargs: Optional[dict] = None,
     output_html: Optional[Union[str, Path]] = None,
     auto_open: bool = False,
@@ -1197,6 +1335,9 @@ def plot_hierarchical_heatmap_comparison(
         title=title,
         column_labels=ct_labels,
         comparison_gap_px=comparison_gap_px,
+        delta_col=delta_col,
+        delta_gap_px=delta_gap_px,
+        column_cfg=column_cfg,
         label_orientation=cfg.get("label_orientation", "auto"),
         align_periods=align_periods,
         figure_cfg=cfg,
