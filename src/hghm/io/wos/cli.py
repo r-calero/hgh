@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Optional
+from typing import List, Optional
 
 import typer
 
@@ -143,3 +143,75 @@ def build_wb(
         raise typer.Exit(1)
 
     typer.echo(f"Workbook        → {result}")
+
+
+@app.command("evolution")
+def evolution(
+    stats_file: Path = typer.Option(..., "-f", "--file", help="Path to local_evolution_{period}.csv"),
+    output: Optional[Path] = typer.Option(None, "-o", "--output", help="Output HTML path (omit to open in browser)"),
+    title: str = typer.Option("Citation Evolution", help="Chart title"),
+    no_phases: bool = typer.Option(False, "--no-phases", help="Disable phase shading (Latency/Emergence/Expansion)"),
+    auto_open: bool = typer.Option(False, help="Open HTML in browser after saving"),
+) -> None:
+    """Visualise a local-evolution CSV: annual citations, cumulative growth and active topics."""
+    from hghm.io.wos.evolution import plot_evolution
+
+    try:
+        fig = plot_evolution(
+            data=stats_file,
+            title=title,
+            show_phases=not no_phases,
+            output_html=output,
+            auto_open=auto_open,
+            return_figure=output is None,
+        )
+    except (ValueError, FileNotFoundError) as exc:
+        typer.echo(str(exc))
+        raise typer.Exit(1)
+
+    if output is None:
+        fig.show()
+    else:
+        typer.echo(f"  saved: {output}")
+
+
+@app.command("evolution-compare")
+def evolution_compare(
+    source: List[str] = typer.Option(..., "--source", "-s",
+                                     help="Path to a local_evolution CSV (repeat for each corpus)"),
+    label: List[str] = typer.Option(..., "--label", "-l",
+                                    help="Display name for each corpus (same order as --source)"),
+    output: Optional[Path] = typer.Option(None, "-o", "--output",
+                                          help="Output HTML path (omit to open in browser)"),
+    title: str = typer.Option("Citation Evolution — Comparison", help="Chart title"),
+    auto_open: bool = typer.Option(False, help="Open HTML in browser after saving"),
+) -> None:
+    """Compare N citation-evolution series on a shared timeline (normalised citations,
+    active topics, and annual growth rate). Repeat --source / --label for each corpus."""
+    from hghm.io.wos.evolution import plot_evolution_comparison
+
+    if len(source) != len(label):
+        typer.echo(f"Error: {len(source)} --source(s) but {len(label)} --label(s). They must match.")
+        raise typer.Exit(1)
+
+    if len(source) < 2:
+        typer.echo("Error: provide at least 2 --source files to compare.")
+        raise typer.Exit(1)
+
+    try:
+        fig = plot_evolution_comparison(
+            sources=source,
+            labels=label,
+            title=title,
+            output_html=output,
+            auto_open=auto_open,
+            return_figure=output is None,
+        )
+    except (ValueError, FileNotFoundError) as exc:
+        typer.echo(str(exc))
+        raise typer.Exit(1)
+
+    if output is None:
+        fig.show()
+    else:
+        typer.echo(f"  saved: {output}")

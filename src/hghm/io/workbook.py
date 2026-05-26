@@ -258,6 +258,126 @@ class EvolutionWorkbook:
 
         return out.clip(0.0, 1.0)
 
+    # ---- I/O helpers ----
+
+    def to_long_csv(
+        self,
+        out_path: Union[str, Path],
+        *,
+        focal_unit: str = "",
+        event_types: Optional[Sequence[Kind]] = None,
+    ) -> Path:
+        """
+        Export production and/or impact data to a long-format CSV.
+
+        Output columns: [focal_unit,] year, event_type, <topic_col>, <count_col>, <percent_col>.
+        focal_unit column is omitted when the argument is empty.
+        The file can be reloaded with CSVEvolutionWorkbook.
+        """
+        out_path = Path(out_path)
+        kinds: List[Kind] = list(event_types) if event_types is not None else (
+            (["production"] if self.production else [])
+            + (["impact"] if self.impact else [])
+        )
+
+        rows = []
+        for kind in kinds:
+            for blk in self.iter_blocks(kind):
+                for _, row in blk.df.iterrows():
+                    entry: dict = {}
+                    if focal_unit:
+                        entry["focal_unit"] = focal_unit
+                    entry["year"] = blk.period
+                    entry["event_type"] = kind
+                    entry[self.topic_col] = row[self.topic_col]
+                    entry[self.count_col] = row[self.count_col]
+                    entry[self.percent_col] = row[self.percent_col]
+                    rows.append(entry)
+
+        pd.DataFrame(rows).to_csv(out_path, index=False)
+        return out_path
+
+    def to_meso_year_csv(
+        self,
+        out_path: Union[str, Path],
+        *,
+        hierarchy,
+        leaf_level: str,
+        target_level: str,
+        macro_level: Optional[str] = None,
+        focal_unit: str = "",
+        event_types: Optional[Sequence[Kind]] = None,
+    ) -> Path:
+        """
+        Export aggregated meso-year data to CSV.
+
+        Each row represents one meso topic for one period with:
+          count_sum           — sum of raw counts for the meso in that period
+          impacted_microtopics — number of distinct active leaves under the meso
+
+        Requires hierarchy to resolve leaf -> target_level (meso) and optionally
+        leaf -> macro_level ancestors.
+        """
+        out_path = Path(out_path)
+        kinds: List[Kind] = list(event_types) if event_types is not None else (
+            (["production"] if self.production else [])
+            + (["impact"] if self.impact else [])
+        )
+
+        rows = []
+        for kind in kinds:
+            for blk in self.iter_blocks(kind):
+                meso_agg: Dict[str, dict] = {}
+                for _, row in blk.df.iterrows():
+                    leaf = str(row[self.topic_col]).strip()
+                    count = float(row[self.count_col])
+                    try:
+                        anc = hierarchy.ancestors_map(leaf, level=leaf_level)
+                        meso = anc.get(target_level)
+                        macro = anc.get(macro_level) if macro_level else None
+                    except Exception:
+                        continue
+                    if not meso:
+                        continue
+                    if meso not in meso_agg:
+                        meso_agg[meso] = {"count_sum": 0.0, "leaves": set(), "macro": macro}
+                    meso_agg[meso]["count_sum"] += count
+                    if count > 0:
+                        meso_agg[meso]["leaves"].add(leaf)
+
+                for meso, agg in meso_agg.items():
+                    entry: dict = {}
+                    if focal_unit:
+                        entry["focal_unit"] = focal_unit
+                    entry["year"] = blk.period
+                    entry["event_type"] = kind
+                    if macro_level:
+                        entry["macro_topic_id"] = agg["macro"] or ""
+                    entry["meso_topic_id"] = meso
+                    entry["count_sum"] = agg["count_sum"]
+                    entry["impacted_microtopics"] = len(agg["leaves"])
+                    rows.append(entry)
+
+        pd.DataFrame(rows).to_csv(out_path, index=False)
+        return out_path
+
+    def to_excel(self, out_path: Union[str, Path]) -> Path:
+        """
+        Write production and impact data back to an Excel file.
+
+        Sheet naming follows the same convention used by _load():
+          production period -> sheet named '<period>'
+          impact period     -> sheet named '<period><impact_suffix>'
+        """
+        out_path = Path(out_path)
+        with pd.ExcelWriter(out_path, engine="openpyxl") as writer:
+            for period in self.periods("production"):
+                self.production[period].to_excel(writer, sheet_name=period, index=False)
+            for period in self.periods("impact"):
+                sheet = f"{period}{self.impact_suffix}"
+                self.impact[period].to_excel(writer, sheet_name=sheet, index=False)
+        return out_path
+
     # ---- batch helper ----
 
     def batch_evolution_matrices(

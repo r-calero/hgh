@@ -15,8 +15,9 @@ from typing import Dict, List, Optional, Sequence, Union
 import pandas as pd
 import plotly.graph_objects as go
 
-from hghm.io.workbook import EvolutionWorkbook
+from hghm.io.workbook import EvolutionWorkbook, Kind
 from hghm.io.hierarchy import HierarchyIndex
+from hghm.io.csv_workbook import CSVEvolutionWorkbook, MultipleCSVEvolutionWorkbook
 from hghm.viz.figure import plot_hierarchical_heatmap, plot_hierarchical_heatmap_comparison
 
 
@@ -39,6 +40,7 @@ def build_grid_heatmap(
     macro_filter: Optional[Sequence[str]] = None,
     figure_overrides: Optional[dict] = None,
     colorscales: Optional[Sequence[str]] = None,
+    filter_zero_rows: bool = True,
     auto_open: bool = False,
     show: bool = True,
 ) -> Dict[str, Union[go.Figure, Path]]:
@@ -132,6 +134,7 @@ def build_grid_heatmap(
                 macro_filter=list(macro_filter) if macro_filter else None,
                 colorscales=list(colorscales) if colorscales else None,
                 figure_kwargs=figure_overrides or {},
+                filter_zero_rows=filter_zero_rows,
                 output_html=None,
                 return_figure=True,
             )
@@ -151,6 +154,7 @@ def build_grid_heatmap(
                 macro_filter=list(macro_filter) if macro_filter else None,
                 colorscales=list(colorscales) if colorscales else None,
                 figure_kwargs=figure_overrides or {},
+                filter_zero_rows=filter_zero_rows,
                 output_html=out,
                 auto_open=auto_open,
                 return_figure=False,
@@ -380,3 +384,392 @@ def run_delta_analysis(
     return data
 
 
+def run_compare_analysis(
+    sources: Sequence[Union[str, Path]],
+    labels: Sequence[str],
+    *,
+    taxonomy: Union[str, Path],
+    measure: str = "impact",
+    normalization: str = "coverage",
+    leaf_level: str = "micro",
+    row_level: str = "meso",
+    active_threshold: float = 0.05,
+    core_persistence_threshold: float = 0.5,
+    output_dir: Optional[Union[str, Path]] = None,
+) -> Dict[str, "pd.DataFrame"]:
+    """
+    Compare persistence and temporal dynamics across N corpora.
+
+    Parameters
+    ----------
+    sources:
+        Sequence of workbook (.xlsx) paths, one per corpus.
+    labels:
+        Display name for each source (same order).
+    taxonomy:
+        Taxonomy CSV with hierarchy columns.
+    measure:
+        "production" or "impact".
+    normalization:
+        Normalization mode for evolution_matrix().
+    leaf_level, row_level:
+        Taxonomy level names passed to evolution_matrix().
+    active_threshold:
+        Coverage threshold below which a topic is considered inactive.
+    core_persistence_threshold:
+        Minimum persistence ratio to classify a topic as core.
+    output_dir:
+        When given, writes all CSVs and HTML charts to this directory.
+
+    Returns
+    -------
+    dict with keys:
+      - persist_all       : combined classification_summary rows (+ corpus column)
+      - persist_pivot     : pivot table — classification × corpus (percentage)
+      - metrics           : aggregate metrics per corpus
+      - trends_all        : combined compute_trends rows (+ corpus column)
+    """
+    from hghm.analytics.persistence import PersistenceAnalyzer
+    from hghm.analytics.temporal import TemporalDynamicsAnalyzer
+    import plotly.graph_objects as go
+    import plotly.colors as pc
+
+    if len(sources) != len(labels):
+        raise ValueError("sources and labels must have the same length.")
+    if len(sources) < 2:
+        raise ValueError("Provide at least 2 sources to compare.")
+
+    palette = pc.qualitative.Plotly
+    hierarchy = HierarchyIndex.from_csv(str(taxonomy))
+
+    persist_frames: list[pd.DataFrame] = []
+    metrics_rows: list[dict] = []
+    trends_frames: list[pd.DataFrame] = []
+
+    for wb_path, lbl in zip(sources, labels):
+        wb = EvolutionWorkbook(str(wb_path))
+        mat = wb.evolution_matrix(
+            hierarchy=hierarchy,
+            leaf_level_in_data=leaf_level,
+            target_level=row_level,
+            kind=measure,
+            normalization_mode=normalization,
+        )
+
+        p_analyzer = PersistenceAnalyzer(
+            mat,
+            ct_label=lbl,
+            active_threshold=active_threshold,
+            core_persistence_threshold=core_persistence_threshold,
+        )
+        summary = p_analyzer.classification_summary().copy()
+        summary["corpus"] = lbl
+        persist_frames.append(summary)
+
+        t_analyzer = TemporalDynamicsAnalyzer(mat, ct_label=lbl, active_threshold=active_threshold)
+        metrics_rows.append({"corpus": lbl, **p_analyzer.aggregate_metrics(), **t_analyzer.aggregate_metrics()})
+
+        trends = t_analyzer.compute_trends().copy()
+        trends["corpus"] = lbl
+        trends_frames.append(trends)
+
+    all_persist = pd.concat(persist_frames, ignore_index=True)
+    metrics_df = pd.DataFrame(metrics_rows)
+    all_trends = pd.concat(trends_frames, ignore_index=True)
+    pivot = all_persist.pivot_table(
+        index="classification", columns="corpus",
+        values="percentage", fill_value=0,
+    ).reindex(columns=list(labels), fill_value=0)
+
+    result: Dict[str, pd.DataFrame] = {
+        "persist_all":   all_persist,
+        "persist_pivot": pivot,
+        "metrics":       metrics_df,
+        "trends_all":    all_trends,
+    }
+
+    if output_dir is not None:
+        out = Path(output_dir)
+        out.mkdir(parents=True, exist_ok=True)
+        all_persist.to_csv(out / "comparison_persist.csv", index=False)
+        metrics_df.to_csv(out / "comparison_metrics.csv", index=False)
+        all_trends.to_csv(out / "comparison_trends.csv", index=False)
+        pivot.to_csv(out / "comparison_persist_pivot.csv")
+
+        CLASS_ORDER = ["core", "emerging", "declining", "sporadic", "inactive"]
+        fig1 = go.Figure()
+        for i, lbl in enumerate(labels):
+            color = palette[i % len(palette)]
+            col_data = pivot.get(lbl, pd.Series(dtype=float))
+            fig1.add_trace(go.Bar(
+                name=lbl,
+                x=CLASS_ORDER,
+                y=[float(col_data.get(c, 0)) for c in CLASS_ORDER],
+                marker_color=color,
+                hovertemplate=f"{lbl} — %{{x}}: %{{y:.1f}}%<extra></extra>",
+            ))
+        fig1.update_layout(
+            title="Persistence Classification — Comparison",
+            barmode="group",
+            xaxis_title="Classification",
+            yaxis_title="% of meso topics",
+            legend=dict(orientation="h", y=1.08, x=0),
+            plot_bgcolor="white", paper_bgcolor="white", height=420,
+        )
+        fig1.update_yaxes(gridcolor="rgba(0,0,0,0.06)")
+        fig1.write_html(str(out / "comparison_persist.html"))
+
+        TREND_ORDER = ["increasing", "stable", "decreasing"]
+        TREND_COLORS = {"increasing": "#2ca02c", "stable": "#1f77b4", "decreasing": "#d62728"}
+        trend_counts = (
+            all_trends.groupby(["corpus", "trend_direction"]).size().reset_index(name="count")
+        )
+        totals = trend_counts.groupby("corpus")["count"].transform("sum")
+        trend_counts["pct"] = trend_counts["count"] / totals * 100
+        fig2 = go.Figure()
+        for trend in TREND_ORDER:
+            sub = (
+                trend_counts[trend_counts["trend_direction"] == trend]
+                .set_index("corpus").reindex(list(labels)).reset_index()
+            )
+            fig2.add_trace(go.Bar(
+                name=trend, x=sub["corpus"], y=sub["pct"].fillna(0),
+                marker_color=TREND_COLORS[trend],
+                hovertemplate=f"{trend} — %{{x}}: %{{y:.1f}}%<extra></extra>",
+            ))
+        fig2.update_layout(
+            title="Trend Direction Distribution — Comparison",
+            barmode="stack",
+            xaxis_title="Corpus", yaxis_title="% of meso topics",
+            legend=dict(orientation="h", y=1.08, x=0),
+            plot_bgcolor="white", paper_bgcolor="white", height=420,
+        )
+        fig2.update_yaxes(gridcolor="rgba(0,0,0,0.06)", range=[0, 105])
+        fig2.write_html(str(out / "comparison_trends.html"))
+
+    return result
+
+
+def build_comparison_heatmap(
+    *,
+    source: Union[str, Path, EvolutionWorkbook],
+    taxonomy: Union[str, Path],
+    left_measure: Kind = "production",
+    right_measure: Kind = "impact",
+    left_label: Optional[str] = None,
+    right_label: Optional[str] = None,
+    normalization: str = "coverage",
+    title: Optional[str] = None,
+    trace_level: str = "macro",
+    row_level: str = "meso",
+    leaf_level_in_data: str = "micro",
+    value_field: str = "count",
+    period_start: Optional[str] = None,
+    period_end: Optional[str] = None,
+    hill_q: float = 1.0,
+    hill_base: str = "possible",
+    macro_filter: Optional[Sequence[str]] = None,
+    figure_overrides: Optional[dict] = None,
+    colorscales: Optional[Sequence[str]] = None,
+    filter_zero_rows: bool = True,
+    align_periods: bool = True,
+    out_html: Optional[Union[str, Path]] = None,
+    auto_open: bool = False,
+    show: bool = True,
+) -> Optional[go.Figure]:
+    """
+    Side-by-side HGHM comparison of two measures from the same workbook.
+
+    Typical use: compare production vs impact from one Excel or CSV source.
+
+    Parameters
+    ----------
+    source:
+        Excel path, CSV path (loaded as CSVEvolutionWorkbook), or an already
+        instantiated EvolutionWorkbook / CSVEvolutionWorkbook.
+    taxonomy:
+        Taxonomy CSV with hierarchy columns.
+    left_measure, right_measure:
+        Event types for the left and right panels ("production" or "impact").
+    left_label, right_label:
+        Panel header labels.  Defaults to the capitalized measure name.
+    align_periods:
+        When True (default), trim both matrices to their shared periods.
+    (remaining parameters identical to build_grid_heatmap)
+    """
+    if isinstance(source, (str, Path)):
+        p = Path(source)
+        wb: EvolutionWorkbook = (
+            CSVEvolutionWorkbook(p) if p.suffix.lower() == ".csv"
+            else EvolutionWorkbook(p)
+        )
+    else:
+        wb = source
+
+    hierarchy = HierarchyIndex.from_csv(str(taxonomy))
+    classification_df = pd.read_csv(str(taxonomy))
+
+    matrices = []
+    labels = []
+    for measure, label in (
+        (left_measure, left_label or left_measure.title()),
+        (right_measure, right_label or right_measure.title()),
+    ):
+        mat = wb.evolution_matrix(
+            hierarchy=hierarchy,
+            leaf_level_in_data=leaf_level_in_data,
+            target_level=row_level,
+            kind=measure,
+            value_field=value_field,
+            normalization_mode=normalization,
+            hill_q=hill_q,
+            hill_base=hill_base,
+        )
+        if period_start is not None or period_end is not None:
+            cols = mat.columns.tolist()
+            if period_start is not None:
+                cols = [c for c in cols if str(c) >= str(period_start)]
+            if period_end is not None:
+                cols = [c for c in cols if str(c) <= str(period_end)]
+            mat = mat[cols]
+        matrices.append(mat)
+        labels.append(label)
+
+    fig_title = title or f"HGHM Comparison — {labels[0]} vs {labels[1]} ({normalization})"
+
+    fig = plot_hierarchical_heatmap_comparison(
+        evolution_matrices=matrices,
+        ct_labels=labels,
+        classification_df=classification_df,
+        title=fig_title,
+        macro_level=trace_level,
+        meso_level=row_level,
+        macro_filter=list(macro_filter) if macro_filter else None,
+        colorscales=list(colorscales) if colorscales else None,
+        figure_kwargs=figure_overrides or {},
+        filter_zero_rows=filter_zero_rows,
+        align_periods=align_periods,
+        output_html=out_html,
+        auto_open=auto_open,
+        return_figure=True,
+    )
+
+    if out_html is None and show and fig is not None:
+        fig.show()
+
+    return fig
+
+
+def build_multi_hghm(
+    *,
+    source: Union[str, Path, MultipleCSVEvolutionWorkbook],
+    taxonomy: Union[str, Path],
+    focal_units: Optional[Sequence[str]] = None,
+    focal_unit_col: str = "focal_unit",
+    kind: Kind = "impact",
+    normalization: str = "coverage",
+    title: Optional[str] = None,
+    trace_level: str = "macro",
+    row_level: str = "meso",
+    leaf_level_in_data: str = "micro",
+    value_field: str = "count",
+    period_start: Optional[str] = None,
+    period_end: Optional[str] = None,
+    hill_q: float = 1.0,
+    hill_base: str = "possible",
+    macro_filter: Optional[Sequence[str]] = None,
+    figure_overrides: Optional[dict] = None,
+    colorscales: Optional[Sequence[str]] = None,
+    filter_zero_rows: bool = True,
+    align_periods: bool = True,
+    out_html: Optional[Union[str, Path]] = None,
+    auto_open: bool = False,
+    show: bool = True,
+) -> Optional[go.Figure]:
+    """
+    Side-by-side HGHM for N focal units from a single multi-unit CSV.
+
+    The CSV is read only once regardless of how many focal units are selected.
+    Panels are automatically aligned to the intersection of their temporal
+    ranges when align_periods=True (default).
+
+    Parameters
+    ----------
+    source:
+        Path to a multi-unit long-format CSV, or an already instantiated
+        MultipleCSVEvolutionWorkbook.
+    taxonomy:
+        Taxonomy CSV with hierarchy columns.
+    focal_units:
+        List of focal unit names to include.  None (default) = all units
+        found in the CSV.
+    focal_unit_col:
+        Column name that identifies the focal unit (used when source is a path).
+    kind:
+        Event type to visualize: "production" or "impact".
+    align_periods:
+        Trim all matrices to the intersection of their column sets (default True).
+    (remaining parameters identical to build_grid_heatmap)
+    """
+    if isinstance(source, (str, Path)):
+        mewb = MultipleCSVEvolutionWorkbook(source, focal_unit_col=focal_unit_col)
+    else:
+        mewb = source
+
+    units = list(focal_units) if focal_units is not None else mewb.focal_units()
+
+    hierarchy = HierarchyIndex.from_csv(str(taxonomy))
+    classification_df = pd.read_csv(str(taxonomy))
+
+    matrices_dict = mewb.evolution_matrices(
+        hierarchy,
+        focal_units=units,
+        kind=kind,
+        normalization_mode=normalization,
+        leaf_level_in_data=leaf_level_in_data,
+        target_level=row_level,
+        value_field=value_field,
+        hill_q=hill_q,
+        hill_base=hill_base,
+    )
+
+    labels = list(matrices_dict.keys())
+    matrices = list(matrices_dict.values())
+
+    if period_start is not None or period_end is not None:
+        trimmed = []
+        for mat in matrices:
+            cols = mat.columns.tolist()
+            if period_start is not None:
+                cols = [c for c in cols if str(c) >= str(period_start)]
+            if period_end is not None:
+                cols = [c for c in cols if str(c) <= str(period_end)]
+            trimmed.append(mat[cols])
+        matrices = trimmed
+
+    fig_title = title or (
+        f"HGHM Multi-unit — {kind.title()} ({normalization}) — "
+        + ", ".join(labels)
+    )
+
+    fig = plot_hierarchical_heatmap_comparison(
+        evolution_matrices=matrices,
+        ct_labels=labels,
+        classification_df=classification_df,
+        title=fig_title,
+        macro_level=trace_level,
+        meso_level=row_level,
+        macro_filter=list(macro_filter) if macro_filter else None,
+        colorscales=list(colorscales) if colorscales else None,
+        figure_kwargs=figure_overrides or {},
+        filter_zero_rows=filter_zero_rows,
+        align_periods=align_periods,
+        output_html=out_html,
+        auto_open=auto_open,
+        return_figure=True,
+    )
+
+    if out_html is None and show and fig is not None:
+        fig.show()
+
+    return fig

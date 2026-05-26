@@ -16,12 +16,15 @@ Commands
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Optional
+from typing import List, Optional
 
 import typer
+from rich.console import Console
 
 from hghm.analytics.cli import app as analytics_app
 from hghm.io.wos.cli import app as wos_app
+
+_console = Console()
 
 app = typer.Typer(help="hghm — Hierarchical Grid Heatmap toolkit.")
 app.add_typer(analytics_app, name="analytics")
@@ -42,26 +45,160 @@ def heatmap(
     trace_level: str = typer.Option("macro", help="Top-level grouping column"),
     row_level: str = typer.Option("meso", help="Row-level grouping column"),
     auto_open: bool = typer.Option(False, help="Open HTML in browser after saving"),
+    filter_zero_rows: bool = typer.Option(True, "--filter-zero-rows/--no-filter-zero-rows", help="Exclude rows that are all zero"),
 ) -> None:
     """Build a Hierarchical Ego-Network Evolution Heatmap from a workbook and taxonomy."""
-    from hghm.main import build_grid_heatmap
+    import pandas as pd
+    from hghm.io.workbook import EvolutionWorkbook
+    from hghm.io.hierarchy import HierarchyIndex
+    from hghm.viz.figure import plot_hierarchical_heatmap
 
-    results = build_grid_heatmap(
-        excel_path=excel,
-        classification_csv=taxonomy,
-        out_html=output,
-        measure=measure,
-        normalization=normalization,
-        title=title,
-        trace_level=trace_level,
-        row_level=row_level,
-        leaf_level_in_data=leaf_level,
-        period_start=period_start,
-        period_end=period_end,
-        auto_open=auto_open,
-        show=output is None,
-    )
+    measure_clean = measure.strip().lower()
+    if measure_clean not in {"production", "impact", "both"}:
+        typer.echo("Error: --measure must be production, impact, or both.")
+        raise typer.Exit(1)
+    kinds = ["production", "impact"] if measure_clean == "both" else [measure_clean]
 
-    for kind, value in results.items():
-        if isinstance(value, Path):
-            typer.echo(f"  saved [{kind}]: {value}")
+    with _console.status("Loading workbook and taxonomy..."):
+        hierarchy = HierarchyIndex.from_csv(str(taxonomy))
+        classification_df = pd.read_csv(str(taxonomy))
+        wb = EvolutionWorkbook(str(excel))
+
+    for kind in kinds:
+        with _console.status(f"Computing {kind} matrix..."):
+            mat = wb.evolution_matrix(
+                hierarchy=hierarchy,
+                leaf_level_in_data=leaf_level,
+                target_level=row_level,
+                kind=kind,
+                normalization_mode=normalization,
+            )
+            if period_start is not None or period_end is not None:
+                cols = mat.columns.tolist()
+                if period_start is not None:
+                    cols = [c for c in cols if str(c) >= str(period_start)]
+                if period_end is not None:
+                    cols = [c for c in cols if str(c) <= str(period_end)]
+                mat = mat[cols]
+
+        fig_title = title or f"{kind.title()} Evolution ({normalization})"
+
+        if output is None:
+            with _console.status(f"Rendering {kind} heatmap..."):
+                fig = plot_hierarchical_heatmap(
+                    evolution_matrix=mat,
+                    classification_df=classification_df,
+                    title=fig_title,
+                    macro_level=trace_level,
+                    meso_level=row_level,
+                    filter_zero_rows=filter_zero_rows,
+                    output_html=None,
+                    return_figure=True,
+                )
+            fig.show()
+        else:
+            out = output if measure_clean != "both" else output.with_name(
+                f"{output.stem}_{kind}{output.suffix}"
+            )
+            with _console.status(f"Rendering {kind} heatmap..."):
+                plot_hierarchical_heatmap(
+                    evolution_matrix=mat,
+                    classification_df=classification_df,
+                    title=fig_title,
+                    macro_level=trace_level,
+                    meso_level=row_level,
+                    filter_zero_rows=filter_zero_rows,
+                    output_html=out,
+                    auto_open=auto_open,
+                    return_figure=False,
+                )
+            typer.echo(f"  saved [{kind}]: {out}")
+
+
+@app.command("heneh-compare", help="Compare N evolution heatmaps side-by-side.")
+def heatmap_compare(
+    source: List[str] = typer.Option(..., "--source", "-s",
+                                     help="Workbook .xlsx path (repeat for each corpus)"),
+    label: List[str] = typer.Option(..., "--label", "-l",
+                                    help="Display name for each corpus (same order as --source)"),
+    taxonomy: Path = typer.Option(..., help="Path to the taxonomy CSV"),
+    output: Optional[Path] = typer.Option(None, "-o", "--output",
+                                          help="Output HTML path (omit to display in browser)"),
+    measure: str = typer.Option("impact", help="production | impact"),
+    normalization: str = typer.Option("coverage", help="Normalization mode"),
+    title: Optional[str] = typer.Option(None, help="Figure title"),
+    period_start: Optional[str] = typer.Option(None, help="First period to include"),
+    period_end: Optional[str] = typer.Option(None, help="Last period to include"),
+    leaf_level: str = typer.Option("micro", help="Leaf level in workbook data"),
+    trace_level: str = typer.Option("macro", help="Top-level grouping column"),
+    row_level: str = typer.Option("meso", help="Row-level grouping column"),
+    align_periods: bool = typer.Option(False, "--align-periods/--no-align-periods",
+                                       help="Trim all matrices to common periods"),
+    filter_zero_rows: bool = typer.Option(True, "--filter-zero-rows/--no-filter-zero-rows",
+                                          help="Exclude rows that are all zero"),
+    auto_open: bool = typer.Option(False, help="Open HTML in browser after saving"),
+) -> None:
+    """Compare N Hierarchical Ego-Network Evolution Heatmaps side-by-side."""
+    import pandas as pd
+    from hghm.io.workbook import EvolutionWorkbook
+    from hghm.io.hierarchy import HierarchyIndex
+    from hghm.viz.figure import plot_hierarchical_heatmap_comparison
+
+    if len(source) != len(label):
+        typer.echo(f"Error: {len(source)} --source(s) but {len(label)} --label(s). They must match.")
+        raise typer.Exit(1)
+    if len(source) < 2:
+        typer.echo("Error: provide at least 2 --source workbooks to compare.")
+        raise typer.Exit(1)
+
+    measure_clean = measure.strip().lower()
+    if measure_clean not in {"production", "impact"}:
+        typer.echo("Error: --measure must be production or impact (not both) for comparison.")
+        raise typer.Exit(1)
+
+    with _console.status("Loading taxonomy..."):
+        hierarchy = HierarchyIndex.from_csv(str(taxonomy))
+        classification_df = pd.read_csv(str(taxonomy))
+
+    matrices = []
+    for wb_path, lbl in zip(source, label):
+        with _console.status(f"Computing matrix [{lbl}]..."):
+            wb = EvolutionWorkbook(wb_path)
+            mat = wb.evolution_matrix(
+                hierarchy=hierarchy,
+                leaf_level_in_data=leaf_level,
+                target_level=row_level,
+                kind=measure_clean,
+                normalization_mode=normalization,
+            )
+            if period_start is not None or period_end is not None:
+                cols = mat.columns.tolist()
+                if period_start is not None:
+                    cols = [c for c in cols if str(c) >= str(period_start)]
+                if period_end is not None:
+                    cols = [c for c in cols if str(c) <= str(period_end)]
+                mat = mat[cols]
+            matrices.append(mat)
+        typer.echo(f"  [{lbl}] {mat.shape[0]} topics × {mat.shape[1]} periods")
+
+    fig_title = title or f"{measure_clean.title()} Evolution — Comparison ({normalization})"
+
+    with _console.status("Rendering comparison heatmap..."):
+        fig = plot_hierarchical_heatmap_comparison(
+            evolution_matrices=matrices,
+            ct_labels=list(label),
+            classification_df=classification_df,
+            title=fig_title,
+            macro_level=trace_level,
+            meso_level=row_level,
+            filter_zero_rows=filter_zero_rows,
+            align_periods=align_periods,
+            output_html=output,
+            auto_open=auto_open,
+            return_figure=output is None,
+        )
+
+    if output is None:
+        fig.show()
+    else:
+        typer.echo(f"  saved: {output}")

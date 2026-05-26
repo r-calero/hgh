@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Optional
+from typing import List, Optional
 
 import typer
 
@@ -206,3 +206,180 @@ def delta(
     typer.echo("=" * 70)
     typer.echo("DONE")
     typer.echo("=" * 70)
+
+
+@app.command("compare")
+def compare(
+    source: List[str] = typer.Option(..., "--source", "-s",
+                                     help="Workbook .xlsx path (repeat for each corpus)"),
+    label: List[str] = typer.Option(..., "--label", "-l",
+                                    help="Display name for each corpus (same order as --source)"),
+    taxonomy: Path = typer.Option(..., "--taxonomy", help="Taxonomy CSV"),
+    measure: str = typer.Option("impact", "--measure", help="production | impact"),
+    output: Path = typer.Option(Path("compare_results"), "-o", "--output",
+                                help="Output directory"),
+    normalization: str = typer.Option("coverage", help="Normalization mode"),
+    leaf_level: str = typer.Option("micro", help="Leaf level in workbook data"),
+    row_level: str = typer.Option("meso", help="Row-level grouping column"),
+    threshold: float = typer.Option(0.05, help="Active threshold"),
+    core_threshold: float = typer.Option(0.5, help="Core persistence threshold"),
+) -> None:
+    """Compare persistence and temporal dynamics across N corpora from their workbooks."""
+    import pandas as pd
+    import plotly.graph_objects as go
+    import plotly.colors as pc
+    from rich.console import Console
+    from hghm.io.workbook import EvolutionWorkbook
+    from hghm.io.hierarchy import HierarchyIndex
+    from hghm.analytics.persistence import PersistenceAnalyzer
+    from hghm.analytics.temporal import TemporalDynamicsAnalyzer
+
+    if len(source) != len(label):
+        typer.echo(f"Error: {len(source)} --source(s) but {len(label)} --label(s). They must match.")
+        raise typer.Exit(1)
+    if len(source) < 2:
+        typer.echo("Error: provide at least 2 --source workbooks to compare.")
+        raise typer.Exit(1)
+
+    console = Console()
+    output.mkdir(parents=True, exist_ok=True)
+    palette = pc.qualitative.Plotly
+
+    with console.status("Loading taxonomy..."):
+        hierarchy = HierarchyIndex.from_csv(str(taxonomy))
+
+    persist_frames: list[pd.DataFrame] = []
+    metrics_rows: list[dict] = []
+    trends_frames: list[pd.DataFrame] = []
+
+    for wb_path, lbl in zip(source, label):
+        with console.status(f"Processing [{lbl}]..."):
+            wb = EvolutionWorkbook(wb_path)
+            mat = wb.evolution_matrix(
+                hierarchy=hierarchy,
+                leaf_level_in_data=leaf_level,
+                target_level=row_level,
+                kind=measure,
+                normalization_mode=normalization,
+            )
+
+            p_analyzer = PersistenceAnalyzer(
+                mat,
+                ct_label=lbl,
+                active_threshold=threshold,
+                core_persistence_threshold=core_threshold,
+            )
+            summary = p_analyzer.classification_summary().copy()
+            summary["corpus"] = lbl
+            persist_frames.append(summary)
+
+            p_metrics = p_analyzer.aggregate_metrics()
+
+            t_analyzer = TemporalDynamicsAnalyzer(
+                mat,
+                ct_label=lbl,
+                active_threshold=threshold,
+            )
+            t_metrics = t_analyzer.aggregate_metrics()
+
+            metrics_rows.append({"corpus": lbl, **p_metrics, **t_metrics})
+
+            trends = t_analyzer.compute_trends().copy()
+            trends["corpus"] = lbl
+            trends_frames.append(trends)
+
+        typer.echo(f"  [{lbl}] processed: {mat.shape[0]} topics × {mat.shape[1]} periods")
+
+    # ── Consolidated CSVs ─────────────────────────────────────────────────────
+    all_persist = pd.concat(persist_frames, ignore_index=True)
+    all_persist.to_csv(output / "comparison_persist.csv", index=False)
+    typer.echo(f"  saved: {output / 'comparison_persist.csv'}")
+
+    metrics_df = pd.DataFrame(metrics_rows)
+    metrics_df.to_csv(output / "comparison_metrics.csv", index=False)
+    typer.echo(f"  saved: {output / 'comparison_metrics.csv'}")
+
+    all_trends = pd.concat(trends_frames, ignore_index=True)
+    all_trends.to_csv(output / "comparison_trends.csv", index=False)
+    typer.echo(f"  saved: {output / 'comparison_trends.csv'}")
+
+    # Pivot: classification × corpus (percentage)
+    pivot = all_persist.pivot_table(
+        index="classification", columns="corpus",
+        values="percentage", fill_value=0,
+    ).reindex(columns=label, fill_value=0)
+    pivot.to_csv(output / "comparison_persist_pivot.csv")
+    typer.echo(f"  saved: {output / 'comparison_persist_pivot.csv'}")
+
+    # ── Chart 1: Persistence classification — grouped bar ─────────────────────
+    CLASS_ORDER = ["core", "emerging", "declining", "sporadic", "inactive"]
+    fig1 = go.Figure()
+    for i, lbl in enumerate(label):
+        color = palette[i % len(palette)]
+        col_data = pivot.get(lbl, pd.Series(dtype=float))
+        fig1.add_trace(go.Bar(
+            name=lbl,
+            x=CLASS_ORDER,
+            y=[float(col_data.get(c, 0)) for c in CLASS_ORDER],
+            marker_color=color,
+            hovertemplate=f"{lbl} — %{{x}}: %{{y:.1f}}%<extra></extra>",
+        ))
+    fig1.update_layout(
+        title="Persistence Classification — Comparison",
+        barmode="group",
+        xaxis_title="Classification",
+        yaxis_title="% of meso topics",
+        legend=dict(orientation="h", y=1.08, x=0),
+        plot_bgcolor="white",
+        paper_bgcolor="white",
+        height=420,
+    )
+    fig1.update_yaxes(gridcolor="rgba(0,0,0,0.06)")
+    fig1.write_html(str(output / "comparison_persist.html"))
+    typer.echo(f"  saved: {output / 'comparison_persist.html'}")
+
+    # ── Chart 2: Trend direction distribution — stacked bar ───────────────────
+    TREND_ORDER = ["increasing", "stable", "decreasing"]
+    TREND_COLORS = {
+        "increasing": "#2ca02c",
+        "stable":     "#1f77b4",
+        "decreasing": "#d62728",
+    }
+    trend_counts = (
+        all_trends.groupby(["corpus", "trend_direction"])
+        .size()
+        .reset_index(name="count")
+    )
+    totals = trend_counts.groupby("corpus")["count"].transform("sum")
+    trend_counts["pct"] = trend_counts["count"] / totals * 100
+
+    fig2 = go.Figure()
+    for trend in TREND_ORDER:
+        sub = (
+            trend_counts[trend_counts["trend_direction"] == trend]
+            .set_index("corpus")
+            .reindex(label)
+            .reset_index()
+        )
+        fig2.add_trace(go.Bar(
+            name=trend,
+            x=sub["corpus"],
+            y=sub["pct"].fillna(0),
+            marker_color=TREND_COLORS[trend],
+            hovertemplate=f"{trend} — %{{x}}: %{{y:.1f}}%<extra></extra>",
+        ))
+    fig2.update_layout(
+        title="Trend Direction Distribution — Comparison",
+        barmode="stack",
+        xaxis_title="Corpus",
+        yaxis_title="% of meso topics",
+        legend=dict(orientation="h", y=1.08, x=0),
+        plot_bgcolor="white",
+        paper_bgcolor="white",
+        height=420,
+    )
+    fig2.update_yaxes(gridcolor="rgba(0,0,0,0.06)", range=[0, 105])
+    fig2.write_html(str(output / "comparison_trends.html"))
+    typer.echo(f"  saved: {output / 'comparison_trends.html'}")
+
+    typer.echo(f"\nOutput → {output}")
