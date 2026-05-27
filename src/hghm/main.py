@@ -552,8 +552,11 @@ def run_compare_analysis(
 
 def build_comparison_heatmap(
     *,
-    source: Union[str, Path, EvolutionWorkbook],
+    source: Union[str, Path, EvolutionWorkbook, None] = None,
+    left_source: Union[str, Path, EvolutionWorkbook, None] = None,
+    right_source: Union[str, Path, EvolutionWorkbook, None] = None,
     taxonomy: Union[str, Path],
+    measure: Kind = "impact",
     left_measure: Kind = "production",
     right_measure: Kind = "impact",
     left_label: Optional[str] = None,
@@ -581,57 +584,67 @@ def build_comparison_heatmap(
     show: bool = True,
 ) -> Optional[go.Figure]:
     """
-    Side-by-side HGHM comparison of two measures from the same workbook.
+    Side-by-side HGHM comparison with optional delta panel.
 
-    Typical use: compare production vs impact from one Excel or CSV source.
+    Two modes:
+
+    **Same-source mode** (original): pass ``source`` + ``left_measure`` /
+    ``right_measure``.  Compares two event types (e.g. production vs impact)
+    from the same workbook.
+
+    **Dual-source mode** (cross-institution): pass ``left_source`` +
+    ``right_source`` + ``measure``.  Compares the same event type across two
+    different workbooks (e.g. C3 impact vs Michigan impact).
 
     Parameters
     ----------
     source:
-        Excel path, CSV path (loaded as CSVEvolutionWorkbook), or an already
-        instantiated EvolutionWorkbook / CSVEvolutionWorkbook.
+        Single workbook (path or instance) used in same-source mode.
+    left_source, right_source:
+        Two separate workbooks for dual-source mode.  Both must be provided
+        together; ``source`` must be None when these are used.
     taxonomy:
         Taxonomy CSV with hierarchy columns.
+    measure:
+        Event type to extract in dual-source mode ("production" or "impact").
     left_measure, right_measure:
-        Event types for the left and right panels ("production" or "impact").
+        Event types for same-source mode (defaults: production / impact).
     left_label, right_label:
-        Panel header labels.  Defaults to the capitalized measure name.
+        Panel header labels.  Auto-generated when omitted.
     show_delta:
-        When True, append a third panel showing Δ = left − right.  The delta
-        column uses a diverging colorscale (RdBu_r, range −1..1) and is
-        separated from the HGHM panels by delta_gap_px.  The HGHM colorbar
-        moves into that wider gap; the delta colorbar appears at the right.
+        Append a Δ = left − right panel.  Uses a diverging RdBu colorscale
+        (range −1..1).  The HGHM colorbar moves into the wider gap before the
+        delta column; the delta colorbar appears at the right.
     delta_label:
         Header for the delta panel.  Defaults to "Δ (<left> − <right>)".
     delta_gap_px:
-        Width in pixels of the gap between the HGHM panels and the delta panel.
+        Gap in pixels between the HGHM panels and the delta panel.
     align_periods:
-        When True (default), trim both matrices to their shared periods.
+        Trim both matrices to their shared periods (default True).
     (remaining parameters identical to build_grid_heatmap)
     """
-    if isinstance(source, (str, Path)):
-        p = Path(source)
-        wb: EvolutionWorkbook = (
-            CSVEvolutionWorkbook(p) if p.suffix.lower() == ".csv"
-            else EvolutionWorkbook(p)
-        )
-    else:
-        wb = source
+    dual = left_source is not None or right_source is not None
+    if dual:
+        if source is not None:
+            raise ValueError("Pass either source or (left_source, right_source), not both.")
+        if left_source is None or right_source is None:
+            raise ValueError("Both left_source and right_source must be provided together.")
+
+    def _load(s: Union[str, Path, EvolutionWorkbook]) -> EvolutionWorkbook:
+        if isinstance(s, (str, Path)):
+            p = Path(s)
+            return CSVEvolutionWorkbook(p) if p.suffix.lower() == ".csv" else EvolutionWorkbook(p)
+        return s
 
     hierarchy = HierarchyIndex.from_csv(str(taxonomy))
     classification_df = pd.read_csv(str(taxonomy))
 
-    matrices = []
-    labels = []
-    for measure, label in (
-        (left_measure, left_label or left_measure.title()),
-        (right_measure, right_label or right_measure.title()),
-    ):
+    def _matrix(wb: EvolutionWorkbook, kind: Kind) -> pd.DataFrame:
         mat = wb.evolution_matrix(
             hierarchy=hierarchy,
             leaf_level_in_data=leaf_level_in_data,
             target_level=row_level,
-            kind=measure,
+            kind=kind,
             value_field=value_field,
             normalization_mode=normalization,
             hill_q=hill_q,
@@ -644,8 +657,26 @@ def build_comparison_heatmap(
             if period_end is not None:
                 cols = [c for c in cols if str(c) <= str(period_end)]
             mat = mat[cols]
-        matrices.append(mat)
-        labels.append(label)
+        return mat
+
+    matrices = []
+    labels = []
+
+    if dual:
+        wb_l = _load(left_source)
+        wb_r = _load(right_source)
+        ll = left_label or f"{getattr(wb_l, '_focal_unit', None) or 'Left'} — {measure.title()}"
+        rl = right_label or f"{getattr(wb_r, '_focal_unit', None) or 'Right'} — {measure.title()}"
+        matrices = [_matrix(wb_l, measure), _matrix(wb_r, measure)]
+        labels = [ll, rl]
+    else:
+        wb = _load(source)
+        for m, lbl in (
+            (left_measure, left_label or left_measure.title()),
+            (right_measure, right_label or right_measure.title()),
+        ):
+            matrices.append(_matrix(wb, m))
+            labels.append(lbl)
 
     if show_delta:
         from hghm.analytics.delta import DeltaAnalyzer
@@ -657,7 +688,7 @@ def build_comparison_heatmap(
     fig_title = title or f"HGHM Comparison — {labels[0]} vs {labels[1]} ({normalization})"
 
     delta_idx   = len(matrices) - 1 if show_delta else None
-    d_col_cfg   = [None] * (len(matrices) - 1) + [{"colorscale": "RdBu_r", "zmin": -1.0, "zmax": 1.0}] if show_delta else None
+    d_col_cfg   = [None] * (len(matrices) - 1) + [{"colorscale": "RdYlGn", "zmin": -1.0, "zmax": 1.0}] if show_delta else None
 
     fig = plot_hierarchical_heatmap_comparison(
         evolution_matrices=matrices,
@@ -717,6 +748,9 @@ def build_multi_hghm(
     The CSV is read only once regardless of how many focal units are selected.
     Panels are automatically aligned to the intersection of their temporal
     ranges when align_periods=True (default).
+
+    For two-unit comparisons with a delta panel use build_comparison_heatmap
+    with left_source / right_source instead.
 
     Parameters
     ----------
