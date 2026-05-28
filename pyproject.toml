@@ -35,7 +35,9 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest", "dash"]
+dev    = ["pytest", "dash"]
+export = ["kaleido"]
+all    = ["kaleido", "pytest", "dash"]
 
 [project.urls]
 Repository = "https://github.com/rcalero/hghm"

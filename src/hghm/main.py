@@ -10,7 +10,7 @@ CLI entry point: hghm.cli (Typer-based).
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Dict, List, Optional, Sequence, Union
+from typing import Dict, List, Optional, Sequence, Tuple, Union
 
 import pandas as pd
 import plotly.graph_objects as go
@@ -20,12 +20,118 @@ from hghm.io.hierarchy import HierarchyIndex
 from hghm.io.csv_workbook import CSVEvolutionWorkbook, MultipleCSVEvolutionWorkbook
 from hghm.viz.figure import plot_hierarchical_heatmap, plot_hierarchical_heatmap_comparison
 
+# ---------------------------------------------------------------------------
+# Export helpers
+# ---------------------------------------------------------------------------
+
+# Physical paper sizes in inches: (width, height).
+# height=None means auto-compute from the figure's aspect ratio.
+_PAPER_SIZES_IN: Dict[str, Tuple[float, Optional[float]]] = {
+    "single-column":    (3.50,  None),
+    "double-column":    (7.00,  None),
+    "a4":               (8.27,  11.69),
+    "a4-landscape":     (11.69, 8.27),
+    "a3":               (11.69, 16.54),
+    "a3-landscape":     (16.54, 11.69),
+    "letter":           (8.50,  11.00),
+    "letter-landscape": (11.00, 8.50),
+}
+
+_STATIC_FORMATS = {"pdf", "svg", "png", "tiff", "eps", "webp"}
+
+
+def _export_figure(
+    fig: go.Figure,
+    export: Optional[dict],
+    *,
+    html_path: Optional[Path],
+    auto_open: bool,
+    show: bool,
+) -> None:
+    """
+    Handle all output for a single figure.
+
+    Parameters
+    ----------
+    fig:
+        The Plotly figure to export.
+    export:
+        Export config dict (see build_* docstrings).  May be None.
+    html_path:
+        Already-resolved HTML output path (None = no HTML).
+    auto_open:
+        Open the HTML in a browser after writing.
+    show:
+        Call fig.show() when no output path is configured.
+    """
+    cfg = export or {}
+
+    # Compute pixel dimensions for static formats.
+    # Precedence: explicit width/height > paper+dpi > auto from fig.layout.
+    dpi    = cfg.get("dpi", 150)
+    paper  = cfg.get("paper")
+    fw     = fig.layout.width  or 1200
+    fh     = fig.layout.height or 800
+
+    if paper is not None:
+        key = str(paper).lower()
+        if key not in _PAPER_SIZES_IN:
+            raise ValueError(
+                f"Unknown paper preset '{paper}'. "
+                f"Valid presets: {list(_PAPER_SIZES_IN)}"
+            )
+        w_in, h_in = _PAPER_SIZES_IN[key]
+        w_px = round(w_in * dpi)
+        h_px = round(h_in * dpi) if h_in is not None else round(w_px * fh / fw)
+    else:
+        w_px = cfg.get("width")  or fw
+        h_px = cfg.get("height") or fh
+
+    # Resolve a format entry: True → same stem as html_path; Path/str → that path.
+    def _resolve(val: object, ext: str) -> Optional[Path]:
+        if val is True:
+            if html_path is None:
+                raise ValueError(
+                    f"export['{ext}']=True requires export['html'] (or out_html) to be set."
+                )
+            return html_path.with_suffix(f".{ext}")
+        if val:
+            return Path(str(val))
+        return None
+
+    # HTML
+    if html_path is not None:
+        fig.write_html(str(html_path), auto_open=auto_open)
+
+    # Static formats
+    static_jobs = {
+        fmt: _resolve(cfg[fmt], fmt)
+        for fmt in _STATIC_FORMATS
+        if fmt in cfg and cfg[fmt]
+    }
+    if static_jobs:
+        try:
+            import kaleido  # noqa: F401
+        except ImportError:
+            raise ImportError(
+                "kaleido is required for static export (PDF/SVG/PNG/TIFF/EPS).\n"
+                "Install it with:  pip install kaleido"
+            )
+        for fmt, out_path in static_jobs.items():
+            if out_path is not None:
+                fig.write_image(str(out_path), width=w_px, height=h_px, scale=1)
+
+    # Interactive display (only when nothing was written to disk)
+    if html_path is None and not static_jobs and show:
+        fig.show()
+
 
 def build_grid_heatmap(
     *,
     excel_path: Union[str, Path],
     classification_csv: Union[str, Path],
     out_html: Optional[Union[str, Path]] = None,
+    export: Optional[dict] = None,
     measure: str,
     normalization: str,
     title: Optional[str] = None,
@@ -124,42 +230,36 @@ def build_grid_heatmap(
 
         fig_title = title or f"{kind.title()} Evolution ({normalization})"
 
-        if out_html is None:
-            fig = plot_hierarchical_heatmap(
-                evolution_matrix=mat,
-                classification_df=classification_df,
-                title=fig_title,
-                macro_level=trace_level,
-                meso_level=row_level,
-                macro_filter=list(macro_filter) if macro_filter else None,
-                colorscales=list(colorscales) if colorscales else None,
-                figure_kwargs=figure_overrides or {},
-                filter_zero_rows=filter_zero_rows,
-                output_html=None,
-                return_figure=True,
-            )
-            if show:
-                fig.show()
-            results[kind] = fig
-        else:
-            out = Path(out_html)
+        fig = plot_hierarchical_heatmap(
+            evolution_matrix=mat,
+            classification_df=classification_df,
+            title=fig_title,
+            macro_level=trace_level,
+            meso_level=row_level,
+            macro_filter=list(macro_filter) if macro_filter else None,
+            colorscales=list(colorscales) if colorscales else None,
+            figure_kwargs=figure_overrides or {},
+            filter_zero_rows=filter_zero_rows,
+            output_html=None,
+            return_figure=True,
+        )
+
+        # Resolve HTML path (append kind suffix when measure='both')
+        html_p: Optional[Path] = None
+        if out_html is not None:
+            html_p = Path(out_html)
             if measure == "both":
-                out = out.with_name(f"{out.stem}_{kind}{out.suffix}")
-            plot_hierarchical_heatmap(
-                evolution_matrix=mat,
-                classification_df=classification_df,
-                title=fig_title,
-                macro_level=trace_level,
-                meso_level=row_level,
-                macro_filter=list(macro_filter) if macro_filter else None,
-                colorscales=list(colorscales) if colorscales else None,
-                figure_kwargs=figure_overrides or {},
-                filter_zero_rows=filter_zero_rows,
-                output_html=out,
-                auto_open=auto_open,
-                return_figure=False,
-            )
-            results[kind] = out
+                html_p = html_p.with_name(f"{html_p.stem}_{kind}{html_p.suffix}")
+
+        # Merge export dict: explicit 'html' key wins over out_html
+        exp = dict(export or {})
+        if html_p is not None and "html" not in exp:
+            exp["html"] = html_p
+
+        _export_figure(fig, exp, html_path=exp.get("html") and Path(str(exp["html"])),
+                       auto_open=auto_open, show=show)
+
+        results[kind] = html_p if html_p is not None else fig
 
     return results
 
@@ -580,6 +680,7 @@ def build_comparison_heatmap(
     filter_zero_rows: bool = True,
     align_periods: bool = True,
     out_html: Optional[Union[str, Path]] = None,
+    export: Optional[dict] = None,
     auto_open: bool = False,
     show: bool = True,
 ) -> Optional[go.Figure]:
@@ -705,13 +806,19 @@ def build_comparison_heatmap(
         figure_kwargs=figure_overrides or {},
         filter_zero_rows=filter_zero_rows,
         align_periods=align_periods,
-        output_html=out_html,
-        auto_open=auto_open,
+        output_html=None,
+        auto_open=False,
         return_figure=True,
     )
 
-    if out_html is None and show and fig is not None:
-        fig.show()
+    if fig is not None:
+        html_p = Path(out_html) if out_html is not None else None
+        exp = dict(export or {})
+        if html_p is not None and "html" not in exp:
+            exp["html"] = html_p
+        _export_figure(fig, exp,
+                       html_path=Path(str(exp["html"])) if "html" in exp else None,
+                       auto_open=auto_open, show=show)
 
     return fig
 
@@ -739,6 +846,7 @@ def build_multi_hghm(
     filter_zero_rows: bool = True,
     align_periods: bool = True,
     out_html: Optional[Union[str, Path]] = None,
+    export: Optional[dict] = None,
     auto_open: bool = False,
     show: bool = True,
 ) -> Optional[go.Figure]:
@@ -823,12 +931,18 @@ def build_multi_hghm(
         figure_kwargs=figure_overrides or {},
         filter_zero_rows=filter_zero_rows,
         align_periods=align_periods,
-        output_html=out_html,
-        auto_open=auto_open,
+        output_html=None,
+        auto_open=False,
         return_figure=True,
     )
 
-    if out_html is None and show and fig is not None:
-        fig.show()
+    if fig is not None:
+        html_p = Path(out_html) if out_html is not None else None
+        exp = dict(export or {})
+        if html_p is not None and "html" not in exp:
+            exp["html"] = html_p
+        _export_figure(fig, exp,
+                       html_path=Path(str(exp["html"])) if "html" in exp else None,
+                       auto_open=auto_open, show=show)
 
     return fig
