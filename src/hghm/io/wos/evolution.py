@@ -30,9 +30,9 @@ def plot_evolution(
     """
     Build an interactive dual-panel evolution chart from a local-evolution CSV.
 
-    Top panel  — bars: annual citations (n_records);
+    Top panel   -  bars: annual citations (n_records);
                  line on secondary Y: cumulative citations (n_records_cumulative).
-    Bottom panel — line: distinct active topics per year (n_topics).
+    Bottom panel  -  line: distinct active topics per year (n_topics).
 
     Parameters
     ----------
@@ -70,7 +70,7 @@ def plot_evolution(
         specs=[[{"secondary_y": True}], [{"secondary_y": False}]],
     )
 
-    # ── Top panel ────────────────────────────────────────────────────────────
+    # -- Top panel ------------------------------------------------------------
     fig.add_trace(
         go.Bar(
             x=df["year"],
@@ -94,7 +94,7 @@ def plot_evolution(
         row=1, col=1, secondary_y=True,
     )
 
-    # ── Bottom panel ─────────────────────────────────────────────────────────
+    # -- Bottom panel ---------------------------------------------------------
     fig.add_trace(
         go.Scatter(
             x=df["year"],
@@ -108,7 +108,7 @@ def plot_evolution(
         row=2, col=1,
     )
 
-    # ── Phase shading ────────────────────────────────────────────────────────
+    # -- Phase shading --------------------------------------------------------
     if show_phases:
         for phase in _DEFAULT_PHASES:
             x0 = phase["x0"] if phase["x0"] is not None else y_min
@@ -134,7 +134,7 @@ def plot_evolution(
                 row=2, col=1,
             )
 
-    # ── Layout ───────────────────────────────────────────────────────────────
+    # -- Layout ---------------------------------------------------------------
     fig.update_layout(
         title=dict(text=title, font_size=14),
         legend=dict(orientation="h", y=1.04, x=0),
@@ -153,7 +153,7 @@ def plot_evolution(
                      gridcolor="rgba(0,0,0,0.06)")
     fig.update_xaxes(showgrid=False)
 
-    # ── Output ───────────────────────────────────────────────────────────────
+    # -- Output ---------------------------------------------------------------
     if output_html is not None:
         fig.write_html(str(output_html), auto_open=auto_open)
         return fig if return_figure else None
@@ -165,7 +165,7 @@ def plot_evolution_comparison(
     sources: Sequence[Union[pd.DataFrame, str, Path]],
     labels: Sequence[str],
     *,
-    title: str = "Citation Evolution — Comparison",
+    title: str = "Citation Evolution  -  Comparison",
     output_html: Union[str, Path, None] = None,
     auto_open: bool = False,
     return_figure: bool = False,
@@ -174,9 +174,9 @@ def plot_evolution_comparison(
     Compare N evolution series on a shared timeline.
 
     Three panels (shared X axis):
-      1. ``n_records`` normalised [0, 1]  — shape and timing of annual citations
-      2. ``n_topics``  absolute           — topical diversity (same taxonomy for all)
-      3. Annual growth rate               — ``(n[t]-n[t-1])/n[t-1]`` as percentage
+      1. ``n_records`` normalised [0, 1]   -  shape and timing of annual citations
+      2. ``n_topics``  absolute            -  topical diversity (same taxonomy for all)
+      3. Annual growth rate                -  ``(n[t]-n[t-1])/n[t-1]`` as percentage
 
     Each series gets a colour from Plotly's qualitative palette (cycles for N > 10).
     A vertical dashed line marks the first year with ``n_records > 0`` for each corpus,
@@ -220,7 +220,7 @@ def plot_evolution_comparison(
         color = palette[i % len(palette)]
         df = df.sort_values("year")
 
-        # ── Panel 1: n_records normalised ────────────────────────────────────
+        # -- Panel 1: n_records normalised ------------------------------------
         max_r = df["n_records"].max()
         norm = df["n_records"] / max_r if max_r > 0 else df["n_records"]
         fig.add_trace(
@@ -230,12 +230,12 @@ def plot_evolution_comparison(
                 mode="lines",
                 line=dict(color=color, width=2),
                 legendgroup=label,
-                hovertemplate=f"{label} — %{{x}}: %{{y:.2f}}<extra></extra>",
+                hovertemplate=f"{label}  -  %{{x}}: %{{y:.2f}}<extra></extra>",
             ),
             row=1, col=1,
         )
 
-        # ── Panel 2: n_records absolute ───────────────────────────────────────
+        # -- Panel 2: n_records absolute ---------------------------------------
         fig.add_trace(
             go.Scatter(
                 x=df["year"], y=df["n_records"],
@@ -244,12 +244,12 @@ def plot_evolution_comparison(
                 line=dict(color=color, width=2),
                 legendgroup=label,
                 showlegend=False,
-                hovertemplate=f"{label} — %{{x}}: %{{y:,}} citations<extra></extra>",
+                hovertemplate=f"{label}  -  %{{x}}: %{{y:,}} citations<extra></extra>",
             ),
             row=2, col=1,
         )
 
-        # ── Panel 3: n_topics absolute ────────────────────────────────────────
+        # -- Panel 3: n_topics absolute ----------------------------------------
         fig.add_trace(
             go.Scatter(
                 x=df["year"], y=df["n_topics"],
@@ -258,12 +258,12 @@ def plot_evolution_comparison(
                 line=dict(color=color, width=2),
                 legendgroup=label,
                 showlegend=False,
-                hovertemplate=f"{label} — %{{x}}: %{{y}} topics<extra></extra>",
+                hovertemplate=f"{label}  -  %{{x}}: %{{y}} topics<extra></extra>",
             ),
             row=3, col=1,
         )
 
-        # ── Origin marker: first year with n_records > 0 ─────────────────────
+        # -- Origin marker: first year with n_records > 0 ---------------------
         active = df.loc[df["n_records"] > 0, "year"]
         if not active.empty:
             origin = int(active.iloc[0])
@@ -285,7 +285,7 @@ def plot_evolution_comparison(
                 row=1, col=1,
             )
 
-    # ── Layout ────────────────────────────────────────────────────────────────
+    # -- Layout ----------------------------------------------------------------
     fig.update_layout(
         title=dict(text=title, font_size=14),
         legend=dict(orientation="h", y=1.04, x=0),
@@ -304,7 +304,7 @@ def plot_evolution_comparison(
                      gridcolor="rgba(0,0,0,0.06)")
     fig.update_xaxes(showgrid=False)
 
-    # ── Output ────────────────────────────────────────────────────────────────
+    # -- Output ----------------------------------------------------------------
     if output_html is not None:
         fig.write_html(str(output_html), auto_open=auto_open)
         return fig if return_figure else None

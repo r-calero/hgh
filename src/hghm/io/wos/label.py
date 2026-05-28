@@ -30,9 +30,9 @@ def label_file(
     ``Meso_Topic``, ``Macro_Topic``).
 
     Three new fields are appended after each ``UT`` line:
-        AT  — macro topic
-        ET  — meso topic
-        IT  — micro topic
+        AT   -  macro topic
+        ET   -  meso topic
+        IT   -  micro topic
 
     Parameters
     ----------
@@ -41,7 +41,7 @@ def label_file(
     taxonomy:
         CSV with columns ``Micro_Topic``, ``Meso_Topic``, ``Macro_Topic``.
     ct_file:
-        Optional CSV mapping ``Accession Number`` → ``Research Area``.
+        Optional CSV mapping ``Accession Number`` -> ``Research Area``.
     default_topic:
         When given, every record receives this micro topic regardless of *ct_file*.
     output:
@@ -70,13 +70,13 @@ def label_file(
     df_tax = pd.read_csv(taxonomy)
     _check_columns(df_tax, {'Micro_Topic', 'Meso_Topic', 'Macro_Topic'}, taxonomy)
 
-    # Build micro → (macro, meso) lookup
+    # Build micro -> (macro, meso) lookup
     tax_map: dict[str, tuple[str, str]] = {
         row['Micro_Topic']: (row['Macro_Topic'], row['Meso_Topic'])
         for _, row in df_tax.iterrows()
     }
 
-    # Build WOS ID → micro topic from ct_file
+    # Build WOS ID -> micro topic from ct_file
     ct_map: dict[str, str] = {}
     if ct_file:
         ct_path = str(ct_file)

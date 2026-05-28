@@ -4,13 +4,13 @@ A standalone Python package for creating beautiful stacked hierarchical heatmaps
 
 ## Features
 
-- 🎨 **Beautiful Visualizations**: Professional, publication-ready heatmaps
+-  **Beautiful Visualizations**: Professional, publication-ready heatmaps
 - 🔲 **Square Cells**: Configurable cell dimensions with automatic sizing
-- 📊 **Hierarchical Data**: Built for macro→meso hierarchies
-- 🎯 **Flexible Filtering**: Filter by macro topics, remove zero rows, hide empty categories
+-  **Hierarchical Data**: Built for macro->meso hierarchies
+-  **Flexible Filtering**: Filter by macro topics, remove zero rows, hide empty categories
 - 🌈 **Customizable Colors**: Choose from any Plotly colorscale
-- 📱 **Responsive**: Auto-sizing with min/max constraints
-- 🚀 **Easy Integration**: Works standalone or with Dash/Streamlit
+-  **Responsive**: Auto-sizing with min/max constraints
+-  **Easy Integration**: Works standalone or with Dash/Streamlit
 - 💾 **Export Ready**: Save as interactive HTML files
 
 ## Installation
@@ -426,7 +426,7 @@ figure_kwargs={'max_height_px': 8000, 'max_width_px': 3000}
 
 ### Classes (Internal)
 
-- `HierarchyMapper` - Maps meso→macro relationships
+- `HierarchyMapper` - Maps meso->macro relationships
 - `StackedHeatmapBuilder` - Constructs the Plotly figure
 
 ## License

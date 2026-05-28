@@ -10,9 +10,7 @@ import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 
 
-# ============================================================================
-# DEFAULT VISUAL CONFIGURATION
-# ============================================================================
+# -- default visual configuration --
 
 DEFAULT_FIGURE_CONFIG: Dict = {
     # Cell sizing (square cells by default)
@@ -53,7 +51,7 @@ DEFAULT_FIGURE_CONFIG: Dict = {
     "zmax": 1.0,
     "vertical_spacing": 0.0,
 
-    # Overview / image mode (all default False/None — no behavior change)
+    # Overview / image mode (all default False/None  -  no behavior change)
     "hide_row_labels": False,   # suppress y-axis tick labels; auto-shrinks left margin
     "hide_colorbar": False,     # suppress colorbars on all traces
     "hide_macro_labels": False, # skip right-side macro name annotations
@@ -67,9 +65,7 @@ DEFAULT_COLORSCALES = [
 ]
 
 
-# ============================================================================
-# INTERNAL DATA STRUCTURES
-# ============================================================================
+# -- internal data structures --
 
 @dataclass
 class _TraceSpec:
@@ -87,9 +83,7 @@ class _MacroRowData:
     colorscale: str
 
 
-# ============================================================================
-# OVERVIEW HELPERS
-# ============================================================================
+# -- overview helpers --
 
 def _sample_colorscale_color(colorscale: str, val: float = 0.75) -> str:
     """Return a CSS color sampled at ``val`` from a named Plotly colorscale."""
@@ -146,9 +140,7 @@ def _build_overview_script(
     return "\n".join(parts)
 
 
-# ============================================================================
-# STACKED HEATMAP FIGURE
-# ============================================================================
+# -- StackedHeatmapFigure --
 
 class StackedHeatmapFigure:
     """
@@ -159,15 +151,15 @@ class StackedHeatmapFigure:
     to the right of the plot area.
 
     Label orientation is controlled by ``label_orientation``:
-      - "auto"       — vertical when the label text fits in the subplot height,
+      - "auto"        -  vertical when the label text fits in the subplot height,
                        horizontal otherwise.  The pixel comparison is:
                            len(label) * char_width_px <= n_rows * cell_height_px
-      - "vertical"   — always rotate 90°
-      - "horizontal" — always horizontal
+      - "vertical"    -  always rotate 90 degrees
+      - "horizontal"  -  always horizontal
 
     Square cells are achieved by controlling both figure height and width:
-      height ≈ total_rows * cell_height_px + overhead
-      width  ≈ n_cols   * cell_width_px  + overhead
+      height ~ total_rows * cell_height_px + overhead
+      width  ~ n_cols   * cell_width_px  + overhead
     """
 
     def __init__(
@@ -289,8 +281,6 @@ class StackedHeatmapFigure:
         self._traces: List[_TraceSpec] = []
         self._fig: Optional[go.Figure] = None
 
-    # ---- public interface ----
-
     def add_heatmap(
         self,
         *,
@@ -388,7 +378,8 @@ class StackedHeatmapFigure:
                 yaxis_kw["tickfont"] = {"size": self.y_tickfont_size}
             fig.update_yaxes(**yaxis_kw)
             standoff_ok = True
-        except Exception:
+        except ValueError:
+            # ticklabelstandoff not supported in this Plotly version  -  apply without it
             standoff_ok = False
             yaxis_kw_fallback: dict = {"ticklabelposition": "outside", "ticks": ""}
             if self.y_tickfont_size is not None:
@@ -422,7 +413,7 @@ class StackedHeatmapFigure:
         for idx, t in enumerate(self._traces):
             # Pad y labels when standoff is not supported
             if not standoff_ok and self.y_ticklabel_standoff > 0:
-                pad = " " * max(0, int(round(self.y_ticklabel_standoff / 4)))
+                pad = " " * max(0, int(round(self.y_ticklabel_standoff / 4)))
                 if pad:
                     fig.update_yaxes(
                         tickmode="array",
@@ -517,8 +508,6 @@ class StackedHeatmapFigure:
             return self.build()
         return self._fig
 
-    # ---- private helpers ----
-
     def _resolve_orientation(self, t: _TraceSpec) -> str:
         """Determine label orientation for a single trace."""
         if self.label_orientation != "auto":
@@ -544,17 +533,12 @@ class StackedHeatmapFigure:
         return int(max(self.min_width_px, min(self.max_width_px, overhead + n_cols * cell_px)))
 
 
-# Backward-compatible alias
-StackableHeatmapFigure = StackedHeatmapFigure
 
-
-# ============================================================================
-# COMPARISON HEATMAP FIGURE
-# ============================================================================
+# -- ComparisonHeatmapFigure --
 
 class ComparisonHeatmapFigure:
     """
-    Side-by-side comparison of N evolution matrices in a macros × columns grid.
+    Side-by-side comparison of N evolution matrices in a macros x columns grid.
 
     Each row groups one macro area; each column is one matrix (e.g. CT1, CT2).
     Row labels appear only on the leftmost column; colorbars only on the rightmost.
@@ -711,7 +695,6 @@ class ComparisonHeatmapFigure:
                     ax_name = "xaxis" if ax_num == 1 else f"xaxis{ax_num}"
                     getattr(fig.layout, ax_name).domain = [c_left, min(c_left + col_w_frac, 1.0)]
 
-        # ---- Trace loop ----
         for row_idx, row_data in enumerate(self._rows, start=1):
             mesos_display = row_data.row_labels[::-1]
 
@@ -731,9 +714,9 @@ class ComparisonHeatmapFigure:
                 z_arr = np.clip(z_arr, c_zmin, c_zmax)
 
                 # Colorbar visibility:
-                #   delta mode  — HGHM cb on last HGHM col (all rows);
+                #   delta mode   -  HGHM cb on last HGHM col (all rows);
                 #                 delta cb on delta col, first row only (single cb)
-                #   normal mode — cb on rightmost col (all rows)
+                #   normal mode  -  cb on rightmost col (all rows)
                 if delta_col is not None:
                     show_cb = (
                         (c0 == delta_col - 1) or (c0 == delta_col and row_idx == 1)
@@ -817,8 +800,6 @@ class ComparisonHeatmapFigure:
         tick_fs    = cfg.get("y_tickfont_size") or cfg.get("x_tickfont_size") or 10
         label_fs   = cfg.get("y_tickfont_size") or cfg.get("x_tickfont_size") or 10
 
-        # ---- Second pass: position colorbars and macro labels ----
-
         if delta_col is not None:
             # HGHM colorbars go in the gap; delta colorbar goes at the right.
             plot_area_px = max(fig_width - margin.get("l", 90) - margin.get("r", 235), 1)
@@ -883,7 +864,7 @@ class ComparisonHeatmapFigure:
                 fig.data[delta_trace_idx].update(colorbar=dict(
                     x=1.02,
                     y=0.5, yanchor="middle", len=0.9,
-                    title=dict(text="Δ", side="right"),
+                    title=dict(text="Delta", side="right"),
                     tickfont=dict(size=tick_fs),
                     outlinewidth=0, thickness=colorbar_thickness,
                 ))
@@ -1022,9 +1003,7 @@ class ComparisonHeatmapFigure:
             return ref
 
 
-# ============================================================================
-# INTERNAL HELPERS
-# ============================================================================
+# -- internal helpers --
 
 def _wrap_text(text: str, width: int) -> str:
     if width <= 0:
@@ -1077,9 +1056,7 @@ def _build_macro_meso_map(
     return macros_ordered, macro_to_mesos
 
 
-# ============================================================================
-# PUBLIC PLOTTING FUNCTIONS
-# ============================================================================
+# -- public plotting functions --
 
 def plot_hierarchical_heatmap(
     evolution_matrix: pd.DataFrame,
@@ -1261,7 +1238,7 @@ def plot_hierarchical_heatmap_comparison(
     align_periods: bool = False,
 ) -> Optional[go.Figure]:
     """
-    Display N evolution matrices side-by-side in a ``n_macros × N`` subplot grid.
+    Display N evolution matrices side-by-side in a ``n_macros x N`` subplot grid.
 
     Each row groups one macro area; each column corresponds to one matrix
     (e.g. CT1, CT2).  Row labels appear only on the leftmost column; colorbars
@@ -1392,9 +1369,7 @@ def plot_hierarchical_heatmap_comparison(
     return fig if return_figure else None
 
 
-# ============================================================================
-# CONVENIENCE HELPERS
-# ============================================================================
+# -- convenience helpers --
 
 def create_example_data():
     """Create minimal example data for testing."""

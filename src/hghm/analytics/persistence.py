@@ -228,12 +228,12 @@ def plot_persistence_bands(
             x=[row["band_length"]],
             y=[row["meso"]],
             orientation="h",
-            text=f"{row['band_start']}–{row['band_end']} ({row['band_length']} periods)",
+            text=f"{row['band_start']}-{row['band_end']} ({row['band_length']} periods)",
             textposition="inside",
             marker_color=f"rgba(55, 128, 191, {0.3 + 0.7 * row['mean_coverage']})",
             hovertemplate=(
                 f"<b>{row['meso']}</b><br>"
-                f"Period: {row['band_start']} – {row['band_end']}<br>"
+                f"Period: {row['band_start']} - {row['band_end']}<br>"
                 f"Length: {row['band_length']} periods<br>"
                 f"Mean coverage: {row['mean_coverage']:.3f}<br>"
                 "<extra></extra>"

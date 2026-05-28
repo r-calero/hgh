@@ -27,8 +27,8 @@ def parse_wos_file(filepath: str) -> Generator[dict, None, None]:
 
     List fields (AU, AF, C1, C3, CR, OI, RI, EM) are returned as lists.
     Semicolon-delimited fields (DE, ID, WC, SC, DT, WE) are split into lists.
-    Integer fields (PY, TC, NR, …) are returned as int or None.
-    All other fields — including custom tags (AT, ET, IT, DG) — are stripped strings.
+    Integer fields (PY, TC, NR, ...) are returned as int or None.
+    All other fields  -  including custom tags (AT, ET, IT, DG)  -  are stripped strings.
     """
     current: dict = {}
     tag: str | None = None

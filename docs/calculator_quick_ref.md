@@ -19,10 +19,10 @@ matrix = calculate_evolution_matrix(
 | Method | Best For | Requirements |
 |--------|----------|--------------|
 | `"max_row"` | Relative trends per topic | Any hierarchy |
-| `"coverage"` | Research breadth/coverage | Depth ≥ 3 |
-| `"hill"` | Diversity/specialization | Depth ≥ 3 |
+| `"coverage"` | Research breadth/coverage | Depth >= 3 |
+| `"hill"` | Diversity/specialization | Depth >= 3 |
 | `"period_max"` | Compare within periods | Any hierarchy |
-| `"impacted_max_row"` | Coverage over time | Depth ≥ 3 |
+| `"impacted_max_row"` | Coverage over time | Depth >= 3 |
 
 ## Common Patterns
 
@@ -131,12 +131,12 @@ calculate_evolution_matrix(
 Place these files together:
 ```
 your_project/
-├── evolution_matrix_calculator.py
-├── ewb.py
-├── hir.py
-├── hierarchical_heatmap.py
-├── c3.xlsx
-└── citation_topics_2024_lean.csv
+├-- evolution_matrix_calculator.py
+├-- ewb.py
+├-- hir.py
+├-- hierarchical_heatmap.py
+├-- c3.xlsx
+└-- citation_topics_2024_lean.csv
 ```
 
 ## Excel Format Required

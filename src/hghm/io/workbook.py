@@ -69,7 +69,7 @@ class EvolutionWorkbook:
         """Natural sort: numeric periods sort as integers, others lexicographically."""
         try:
             return (0, f"{int(p):09d}")
-        except Exception:
+        except (ValueError, TypeError):
             return (1, p)
 
     def _load(self) -> None:
@@ -163,7 +163,7 @@ class EvolutionWorkbook:
                     try:
                         anc = hierarchy.ancestors_map(leaf, level=leaf_level_in_data)
                         g = anc.get(target_level)
-                    except Exception:
+                    except (KeyError, AttributeError):
                         g = None
 
                 if not g:
@@ -189,7 +189,7 @@ class EvolutionWorkbook:
         # Include ALL target terms in ontology order (missing ones get 0)
         try:
             all_target_terms = hierarchy.terms_in_level(target_level, sort="none")
-        except Exception:
+        except (KeyError, AttributeError):
             all_target_terms = list(mat.index)
 
         mat = mat.reindex(index=all_target_terms, fill_value=0.0)
@@ -312,8 +312,8 @@ class EvolutionWorkbook:
         Export aggregated meso-year data to CSV.
 
         Each row represents one meso topic for one period with:
-          count_sum           — sum of raw counts for the meso in that period
-          impacted_microtopics — number of distinct active leaves under the meso
+          count_sum            -  sum of raw counts for the meso in that period
+          impacted_microtopics  -  number of distinct active leaves under the meso
 
         Requires hierarchy to resolve leaf -> target_level (meso) and optionally
         leaf -> macro_level ancestors.
@@ -335,7 +335,7 @@ class EvolutionWorkbook:
                         anc = hierarchy.ancestors_map(leaf, level=leaf_level)
                         meso = anc.get(target_level)
                         macro = anc.get(macro_level) if macro_level else None
-                    except Exception:
+                    except (KeyError, AttributeError):
                         continue
                     if not meso:
                         continue
@@ -485,7 +485,7 @@ class EvolutionWorkbook:
             try:
                 leaves = hierarchy.descendants(g, level=target_level, to_level=leaf_level)
                 Sg[g] = max(len(leaves), 1)
-            except Exception:
+            except (KeyError, AttributeError):
                 Sg[g] = 1
 
         out = pd.DataFrame(0.0, index=target_terms, columns=periods)
@@ -531,7 +531,7 @@ class EvolutionWorkbook:
             try:
                 leaves = hierarchy.descendants(g, level=target_level, to_level=leaf_level)
                 Sg[g] = max(len(leaves), 1)
-            except Exception:
+            except (KeyError, AttributeError):
                 Sg[g] = 1
 
         out = pd.DataFrame(0.0, index=target_terms, columns=periods)

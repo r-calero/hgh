@@ -26,7 +26,7 @@ from hghm.io.wos.cli import app as wos_app
 
 _console = Console()
 
-app = typer.Typer(help="hghm — Hierarchical Grid Heatmap toolkit.")
+app = typer.Typer(help="hghm  -  Hierarchical Grid Heatmap toolkit.")
 app.add_typer(analytics_app, name="analytics")
 app.add_typer(wos_app, name="wos")
 
@@ -179,9 +179,9 @@ def heatmap_compare(
                     cols = [c for c in cols if str(c) <= str(period_end)]
                 mat = mat[cols]
             matrices.append(mat)
-        typer.echo(f"  [{lbl}] {mat.shape[0]} topics × {mat.shape[1]} periods")
+        typer.echo(f"  [{lbl}] {mat.shape[0]} topics x {mat.shape[1]} periods")
 
-    fig_title = title or f"{measure_clean.title()} Evolution — Comparison ({normalization})"
+    fig_title = title or f"{measure_clean.title()} Evolution  -  Comparison ({normalization})"
 
     with _console.status("Rendering comparison heatmap..."):
         fig = plot_hierarchical_heatmap_comparison(

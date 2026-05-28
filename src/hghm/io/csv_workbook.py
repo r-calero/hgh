@@ -54,7 +54,7 @@ class CSVEvolutionWorkbook(EvolutionWorkbook):
         production_value: str = "production",
         impact_value: str = "impact",
     ) -> None:
-        # Set base-class attributes directly — EvolutionWorkbook.__init__ is
+        # Set base-class attributes directly  -  EvolutionWorkbook.__init__ is
         # intentionally bypassed because it requires an excel_path and calls
         # the Excel-specific _load() path.
         self.excel_path = None
@@ -94,7 +94,7 @@ class CSVEvolutionWorkbook(EvolutionWorkbook):
         """
         Build a CSVEvolutionWorkbook from an already-loaded DataFrame.
 
-        Avoids disk I/O — used by MultipleCSVEvolutionWorkbook to share a
+        Avoids disk I/O  -  used by MultipleCSVEvolutionWorkbook to share a
         single CSV read across all focal units.
         """
         instance = object.__new__(cls)
@@ -223,7 +223,7 @@ class MultipleCSVEvolutionWorkbook:
         """
         Return a CSVEvolutionWorkbook for a single focal unit.
 
-        The returned instance is built from the already-loaded DataFrame —
+        The returned instance is built from the already-loaded DataFrame  - 
         no additional disk I/O.
         """
         if focal_unit not in self._units:

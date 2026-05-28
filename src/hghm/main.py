@@ -21,6 +21,34 @@ from hghm.io.csv_workbook import CSVEvolutionWorkbook, MultipleCSVEvolutionWorkb
 from hghm.viz.figure import plot_hierarchical_heatmap, plot_hierarchical_heatmap_comparison
 
 # ---------------------------------------------------------------------------
+# Internal helpers
+# ---------------------------------------------------------------------------
+
+def _trim_periods(
+    mat: pd.DataFrame,
+    period_start: Optional[str],
+    period_end: Optional[str],
+) -> pd.DataFrame:
+    """Slice matrix columns to [period_start, period_end] (inclusive, string comparison)."""
+    if period_start is None and period_end is None:
+        return mat
+    cols = mat.columns.tolist()
+    if period_start is not None:
+        cols = [c for c in cols if str(c) >= str(period_start)]
+    if period_end is not None:
+        cols = [c for c in cols if str(c) <= str(period_end)]
+    return mat[cols]
+
+
+def _load_workbook(source: Union[str, Path, EvolutionWorkbook]) -> EvolutionWorkbook:
+    """Resolve a path or workbook instance to an EvolutionWorkbook."""
+    if isinstance(source, (str, Path)):
+        p = Path(source)
+        return CSVEvolutionWorkbook(p) if p.suffix.lower() == ".csv" else EvolutionWorkbook(p)
+    return source
+
+
+# ---------------------------------------------------------------------------
 # Export helpers
 # ---------------------------------------------------------------------------
 
@@ -87,7 +115,7 @@ def _export_figure(
         w_px = cfg.get("width")  or fw
         h_px = cfg.get("height") or fh
 
-    # Resolve a format entry: True → same stem as html_path; Path/str → that path.
+    # Resolve a format entry: True -> same stem as html_path; Path/str -> that path.
     def _resolve(val: object, ext: str) -> Optional[Path]:
         if val is True:
             if html_path is None:
@@ -220,14 +248,7 @@ def build_grid_heatmap(
             hill_base=hill_base,
         )
 
-        if period_start is not None or period_end is not None:
-            cols = mat.columns.tolist()
-            if period_start is not None:
-                cols = [c for c in cols if str(c) >= str(period_start)]
-            if period_end is not None:
-                cols = [c for c in cols if str(c) <= str(period_end)]
-            mat = mat[cols]
-
+        mat = _trim_periods(mat, period_start, period_end)
         fig_title = title or f"{kind.title()} Evolution ({normalization})"
 
         fig = plot_hierarchical_heatmap(
@@ -525,7 +546,7 @@ def run_compare_analysis(
     -------
     dict with keys:
       - persist_all       : combined classification_summary rows (+ corpus column)
-      - persist_pivot     : pivot table — classification × corpus (percentage)
+      - persist_pivot     : pivot table  -  classification x corpus (percentage)
       - metrics           : aggregate metrics per corpus
       - trends_all        : combined compute_trends rows (+ corpus column)
     """
@@ -606,10 +627,10 @@ def run_compare_analysis(
                 x=CLASS_ORDER,
                 y=[float(col_data.get(c, 0)) for c in CLASS_ORDER],
                 marker_color=color,
-                hovertemplate=f"{lbl} — %{{x}}: %{{y:.1f}}%<extra></extra>",
+                hovertemplate=f"{lbl}  -  %{{x}}: %{{y:.1f}}%<extra></extra>",
             ))
         fig1.update_layout(
-            title="Persistence Classification — Comparison",
+            title="Persistence Classification  -  Comparison",
             barmode="group",
             xaxis_title="Classification",
             yaxis_title="% of meso topics",
@@ -635,10 +656,10 @@ def run_compare_analysis(
             fig2.add_trace(go.Bar(
                 name=trend, x=sub["corpus"], y=sub["pct"].fillna(0),
                 marker_color=TREND_COLORS[trend],
-                hovertemplate=f"{trend} — %{{x}}: %{{y:.1f}}%<extra></extra>",
+                hovertemplate=f"{trend}  -  %{{x}}: %{{y:.1f}}%<extra></extra>",
             ))
         fig2.update_layout(
-            title="Trend Direction Distribution — Comparison",
+            title="Trend Direction Distribution  -  Comparison",
             barmode="stack",
             xaxis_title="Corpus", yaxis_title="% of meso topics",
             legend=dict(orientation="h", y=1.08, x=0),
@@ -713,11 +734,11 @@ def build_comparison_heatmap(
     left_label, right_label:
         Panel header labels.  Auto-generated when omitted.
     show_delta:
-        Append a Δ = left − right panel.  Uses a diverging RdBu colorscale
-        (range −1..1).  The HGHM colorbar moves into the wider gap before the
+        Append a Delta = left - right panel.  Uses a diverging RdBu colorscale
+        (range -1..1).  The HGHM colorbar moves into the wider gap before the
         delta column; the delta colorbar appears at the right.
     delta_label:
-        Header for the delta panel.  Defaults to "Δ (<left> − <right>)".
+        Header for the delta panel.  Defaults to "Delta (<left> - <right>)".
     delta_gap_px:
         Gap in pixels between the HGHM panels and the delta panel.
     align_periods:
@@ -730,12 +751,6 @@ def build_comparison_heatmap(
             raise ValueError("Pass either source or (left_source, right_source), not both.")
         if left_source is None or right_source is None:
             raise ValueError("Both left_source and right_source must be provided together.")
-
-    def _load(s: Union[str, Path, EvolutionWorkbook]) -> EvolutionWorkbook:
-        if isinstance(s, (str, Path)):
-            p = Path(s)
-            return CSVEvolutionWorkbook(p) if p.suffix.lower() == ".csv" else EvolutionWorkbook(p)
-        return s
 
     hierarchy = HierarchyIndex.from_csv(str(taxonomy))
     classification_df = pd.read_csv(str(taxonomy))
@@ -751,27 +766,20 @@ def build_comparison_heatmap(
             hill_q=hill_q,
             hill_base=hill_base,
         )
-        if period_start is not None or period_end is not None:
-            cols = mat.columns.tolist()
-            if period_start is not None:
-                cols = [c for c in cols if str(c) >= str(period_start)]
-            if period_end is not None:
-                cols = [c for c in cols if str(c) <= str(period_end)]
-            mat = mat[cols]
-        return mat
+        return _trim_periods(mat, period_start, period_end)
 
     matrices = []
     labels = []
 
     if dual:
-        wb_l = _load(left_source)
-        wb_r = _load(right_source)
-        ll = left_label or f"{getattr(wb_l, '_focal_unit', None) or 'Left'} — {measure.title()}"
-        rl = right_label or f"{getattr(wb_r, '_focal_unit', None) or 'Right'} — {measure.title()}"
+        wb_l = _load_workbook(left_source)
+        wb_r = _load_workbook(right_source)
+        ll = left_label or f"{getattr(wb_l, '_focal_unit', None) or 'Left'}  -  {measure.title()}"
+        rl = right_label or f"{getattr(wb_r, '_focal_unit', None) or 'Right'}  -  {measure.title()}"
         matrices = [_matrix(wb_l, measure), _matrix(wb_r, measure)]
         labels = [ll, rl]
     else:
-        wb = _load(source)
+        wb = _load_workbook(source)
         for m, lbl in (
             (left_measure, left_label or left_measure.title()),
             (right_measure, right_label or right_measure.title()),
@@ -782,11 +790,11 @@ def build_comparison_heatmap(
     if show_delta:
         from hghm.analytics.delta import DeltaAnalyzer
         delta_mat = DeltaAnalyzer(matrices[0], matrices[1], labels[0], labels[1], 0.0).delta
-        d_lbl = delta_label or f"Δ ({labels[0]} − {labels[1]})"
+        d_lbl = delta_label or f"Delta ({labels[0]} - {labels[1]})"
         matrices.append(delta_mat)
         labels.append(d_lbl)
 
-    fig_title = title or f"HGHM Comparison — {labels[0]} vs {labels[1]} ({normalization})"
+    fig_title = title or f"HGHM Comparison  -  {labels[0]} vs {labels[1]} ({normalization})"
 
     delta_idx   = len(matrices) - 1 if show_delta else None
     d_col_cfg   = [None] * (len(matrices) - 1) + [{"colorscale": "RdYlGn", "zmin": -1.0, "zmax": 1.0}] if show_delta else None
@@ -903,19 +911,10 @@ def build_multi_hghm(
     labels = list(matrices_dict.keys())
     matrices = list(matrices_dict.values())
 
-    if period_start is not None or period_end is not None:
-        trimmed = []
-        for mat in matrices:
-            cols = mat.columns.tolist()
-            if period_start is not None:
-                cols = [c for c in cols if str(c) >= str(period_start)]
-            if period_end is not None:
-                cols = [c for c in cols if str(c) <= str(period_end)]
-            trimmed.append(mat[cols])
-        matrices = trimmed
+    matrices = [_trim_periods(m, period_start, period_end) for m in matrices]
 
     fig_title = title or (
-        f"HGHM Multi-unit — {kind.title()} ({normalization}) — "
+        f"HGHM Multi-unit  -  {kind.title()} ({normalization})  -  "
         + ", ".join(labels)
     )
 

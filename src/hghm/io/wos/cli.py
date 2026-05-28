@@ -41,14 +41,14 @@ def merge(
     if dry_run:
         typer.echo("[dry-run] No files were written.")
     else:
-        typer.echo(f"Merged file     → {destination}")
+        typer.echo(f"Merged file     -> {destination}")
 
 
 @app.command("label")
 def label(
     folder: Path = typer.Option(..., "-f", "--folder", help="Folder containing the merged WoS file"),
     target: str = typer.Option("papers", help="Which file to label: papers or citing"),
-    ct_file: Optional[Path] = typer.Option(None, "--ct-file", help="CSV: Accession Number → Research Area"),
+    ct_file: Optional[Path] = typer.Option(None, "--ct-file", help="CSV: Accession Number -> Research Area"),
     taxonomy_file: Path = typer.Option(..., "--taxonomy-file", help="CSV: Micro_Topic, Meso_Topic, Macro_Topic"),
     default_topic: str = typer.Option("", "--default-topic", help="Apply this micro topic to every record"),
     output: Optional[Path] = typer.Option(None, "-o", "--output", help="Output path (default: <source>_labeled.txt)"),
@@ -80,7 +80,7 @@ def label(
     typer.echo(f"Labeled         : {n_labeled:,} records")
     if n_not_labeled:
         typer.echo(f"Not labeled     : {n_not_labeled:,} records (see _not_labeled.json)")
-    typer.echo(f"Labeled file    → {output_path}")
+    typer.echo(f"Labeled file    -> {output_path}")
 
 
 @app.command("indicators")
@@ -114,7 +114,7 @@ def indicators(
         raise typer.Exit(1)
 
     typer.echo(f"Years processed : {len(summary)}")
-    typer.echo(f"Output          → {out / 'stats'}")
+    typer.echo(f"Output          -> {out / 'stats'}")
 
 
 @app.command("build-wb")
@@ -142,7 +142,7 @@ def build_wb(
         typer.echo(str(exc))
         raise typer.Exit(1)
 
-    typer.echo(f"Workbook        → {result}")
+    typer.echo(f"Workbook        -> {result}")
 
 
 @app.command("evolution")
@@ -183,7 +183,7 @@ def evolution_compare(
                                     help="Display name for each corpus (same order as --source)"),
     output: Optional[Path] = typer.Option(None, "-o", "--output",
                                           help="Output HTML path (omit to open in browser)"),
-    title: str = typer.Option("Citation Evolution — Comparison", help="Chart title"),
+    title: str = typer.Option("Citation Evolution  -  Comparison", help="Chart title"),
     auto_open: bool = typer.Option(False, help="Open HTML in browser after saving"),
 ) -> None:
     """Compare N citation-evolution series on a shared timeline (normalised citations,

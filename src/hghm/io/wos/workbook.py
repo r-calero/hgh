@@ -23,8 +23,8 @@ def indicators_to_workbook(
     The resulting ``.xlsx`` is directly loadable by :class:`hghm.io.workbook.EvolutionWorkbook`.
 
     Sheet naming convention:
-        ``YYYY``    → production (one sheet per year from *production_stats_dir*)
-        ``YYYY_c``  → impact     (one sheet per year from *impact_stats_dir*)
+        ``YYYY``    -> production (one sheet per year from *production_stats_dir*)
+        ``YYYY_c``  -> impact     (one sheet per year from *impact_stats_dir*)
 
     Each sheet has three columns: ``topic``, ``count``, ``percent``.
 
@@ -83,7 +83,7 @@ def _load_stats(
     ``(year, workbook_df)`` pairs sorted by year.
 
     When *start_year* and *end_year* are given every year in the range gets an
-    entry — years without a CSV file produce an empty sheet (headers only).
+    entry  -  years without a CSV file produce an empty sheet (headers only).
     """
     stats_dir = Path(stats_dir)
 

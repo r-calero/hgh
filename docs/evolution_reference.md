@@ -9,7 +9,7 @@
 This script handles the **data preparation step** that comes before visualization:
 
 ```
-Excel Data → [Calculator] → Normalized CSV → [hierarchical_heatmap] → Visualization
+Excel Data -> [Calculator] -> Normalized CSV -> [hierarchical_heatmap] -> Visualization
 ```
 
 ## Requirements
@@ -108,8 +108,8 @@ fig = plot_hierarchical_heatmap(
   - `"auto"`: Automatic selection based on hierarchy depth
   - `"max_row"`: Normalize each topic by its maximum value
   - `"period_max"`: Normalize each period by its maximum
-  - `"coverage"`: Impacted/possible (requires depth ≥ 3)
-  - `"hill"`: Hill diversity normalized (requires depth ≥ 3)
+  - `"coverage"`: Impacted/possible (requires depth >= 3)
+  - `"hill"`: Hill diversity normalized (requires depth >= 3)
   - `"impacted_max_row"`: #impacted / max #impacted
 - **`output_csv`**: Path to save CSV file (optional)
 
@@ -146,7 +146,7 @@ matrix = calculate_evolution_matrix(
 - Formula: `impacted_leafs / possible_leafs`
 - Range: [0, 1]
 - **Use when**: You want to measure "coverage" or "breadth" of research
-- **Requires**: Hierarchy depth ≥ 3
+- **Requires**: Hierarchy depth >= 3
 
 ### 2. Max Row (N2)
 ```python
@@ -186,7 +186,7 @@ matrix = calculate_evolution_matrix(
 - Formula: `Hill_q / base`
 - Range: [0, 1]
 - **Use when**: Measuring diversity/specialization
-- **Requires**: Hierarchy depth ≥ 3
+- **Requires**: Hierarchy depth >= 3
 - **q=0**: Species richness
 - **q=1**: Shannon entropy
 - **q=2**: Simpson diversity
@@ -202,7 +202,7 @@ matrix = calculate_evolution_matrix(
 - Formula: `#impacted_leafs / max_#impacted_leafs`
 - Range: [0, 1]
 - **Use when**: Similar to coverage but normalized by historical max
-- **Requires**: Hierarchy depth ≥ 3
+- **Requires**: Hierarchy depth >= 3
 
 ## Batch Processing: `calculate_multiple_matrices()`
 
@@ -448,11 +448,11 @@ fig = plot_hierarchical_heatmap(
 ```
 
 **Advantages**:
-- ✅ Matrices cached as CSV (faster iterations)
-- ✅ Can visualize same matrix with different styles
-- ✅ Clear separation: data processing vs. visualization
-- ✅ Easier debugging
-- ✅ Reproducible
+- [ok] Matrices cached as CSV (faster iterations)
+- [ok] Can visualize same matrix with different styles
+- [ok] Clear separation: data processing vs. visualization
+- [ok] Easier debugging
+- [ok] Reproducible
 
 ## See Also
 

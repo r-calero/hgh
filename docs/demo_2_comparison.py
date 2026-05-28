@@ -1,5 +1,5 @@
 """
-Demo 2: Production vs Impact — Side-by-Side Comparison
+Demo 2: Production vs Impact  -  Side-by-Side Comparison
 =======================================================
 
 Builds on Demo 1. Computes two evolution matrices from the same workbook:
@@ -75,7 +75,7 @@ print()
 # Step 2: Side-by-side comparison (Production | Impact)
 # ---------------------------------------------------------------------------
 print("=" * 60)
-print("Step 2: Production vs Impact — side-by-side visualization")
+print("Step 2: Production vs Impact  -  side-by-side visualization")
 print("=" * 60)
 
 plot_hierarchical_heatmap_comparison(
@@ -98,10 +98,10 @@ print()
 
 
 # ---------------------------------------------------------------------------
-# Step 3: Batch generation — all (measure, normalization) combinations
+# Step 3: Batch generation  -  all (measure, normalization) combinations
 # ---------------------------------------------------------------------------
 print("=" * 60)
-print("Step 3: Batch generation (all measures × normalizations)")
+print("Step 3: Batch generation (all measures x normalizations)")
 print("=" * 60)
 
 # batch_evolution_matrices computes every combination in one call
@@ -129,7 +129,7 @@ plot_hierarchical_heatmap_comparison(
     ],
     ct_labels=["Coverage N1", "Max-Row N2"],
     classification_df=classification_df,
-    title="Production — Coverage (N1) vs Max-Row (N2) Normalization (2015-2024)",
+    title="Production  -  Coverage (N1) vs Max-Row (N2) Normalization (2015-2024)",
     output_html=OUT / "demo2_normalizations_compared.html",
 )
 print(f"  saved: {OUT / 'demo2_normalizations_compared.html'}")
@@ -141,7 +141,7 @@ print()
 
 
 # ---------------------------------------------------------------------------
-# Step 4: Compact comparison — minimum legible cell size
+# Step 4: Compact comparison  -  minimum legible cell size
 # ---------------------------------------------------------------------------
 print("=" * 60)
 print("Step 4: Compact comparison (minimum cell size)")

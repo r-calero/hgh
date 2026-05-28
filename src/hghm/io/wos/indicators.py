@@ -204,7 +204,7 @@ def _to_rows(result: dict) -> list[dict]:
     return rows
 
 
-_GOLDEN_ANGLE = math.pi * (3.0 - math.sqrt(5.0))  # ≈ 2.399 rad
+_GOLDEN_ANGLE = math.pi * (3.0 - math.sqrt(5.0))  # ~ 2.399 rad
 
 
 def _radial_positions(
@@ -222,7 +222,7 @@ def _radial_positions(
     cluster centre.  The unclassified cluster (1000) is placed at a fixed
     position below the ego node.
 
-    Returns a dict mapping node label → (x, y).  The ego node is not
+    Returns a dict mapping node label -> (x, y).  The ego node is not
     included (it is always placed at (0, 0) by the caller).
     """
     # Group nodes by cluster, skip "Not Classified" label
@@ -291,10 +291,10 @@ def compute_indicators(
     Compute yearly bibliometric indicators from *labeled_file*.
 
     Outputs written to *output_dir*:
-        stats/df_stats_{year}.csv          — full indicator table per year
-        stats/som_matrix_stats_{year}.csv  — indicator table without taxonomy cols
+        stats/df_stats_{year}.csv           -  full indicator table per year
+        stats/som_matrix_stats_{year}.csv   -  indicator table without taxonomy cols
         indicators/{prefix}_{year}_labeled_stats.json
-        networks/ct_network_{year}.json    — ego-network JSON
+        networks/ct_network_{year}.json     -  ego-network JSON
 
     Returns a summary DataFrame with columns:
         year, n_records, n_records_new, n_records_cumulative, n_topics
@@ -372,7 +372,7 @@ def compute_indicators(
 
     summary_df = pd.DataFrame(rows_summary)
     summary_df.to_csv(output_dir / 'stats' / f'local_evolution_{period}.csv', index=False)
-    print(f'Local evolution CSV → {output_dir / "stats" / f"local_evolution_{period}.csv"}')
+    print(f'Local evolution CSV -> {output_dir / "stats" / f"local_evolution_{period}.csv"}')
     return summary_df
 
 

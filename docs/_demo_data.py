@@ -3,7 +3,7 @@ Shared data generation for the demo scripts.
 
 Creates a synthetic Excel workbook + taxonomy CSV that produce meaningful
 coverage values (not all-1.0) by giving each micro topic a random
-activation year — it only appears in sheets from that year onward.
+activation year  -  it only appears in sheets from that year onward.
 """
 
 from __future__ import annotations
@@ -83,7 +83,7 @@ def generate_demo_files(out_dir: Path, seed: int = 42) -> tuple[Path, Path]:
         rows = []
         for j, micro in enumerate(MICROS):
             if year_idx < activation[j]:
-                # Topic not yet active — count is 0 (excluded from coverage)
+                # Topic not yet active  -  count is 0 (excluded from coverage)
                 rows.append({"topic": micro, "count": 0, "percent": 0.0})
             else:
                 elapsed = year_idx - activation[j]  # years since activation

@@ -96,7 +96,7 @@ matrix = wb.evolution_matrix(
     normalization_mode="coverage",
 )
 
-print(f"  Shape  : {matrix.shape}  (meso topics × years)")
+print(f"  Shape  : {matrix.shape}  (meso topics x years)")
 print(f"  Range  : [{matrix.values.min():.3f}, {matrix.values.max():.3f}]")
 print(f"  Mean   : {matrix.values.mean():.3f}")
 print()
@@ -129,9 +129,9 @@ plot_hierarchical_heatmap(
 print(f"  saved: {output_html}")
 print()
 print("Coverage value interpretation:")
-print("  0.0 — none of the sub-topics were active that year")
-print("  0.5 — half the sub-topics under this meso field were active")
-print("  1.0 — all sub-topics under this meso field were active")
+print("  0.0  -  none of the sub-topics were active that year")
+print("  0.5  -  half the sub-topics under this meso field were active")
+print("  1.0  -  all sub-topics under this meso field were active")
 print()
 print("Darker cells indicate broader research coverage.")
 print("A brightening gradient over years signals a growing field.")
@@ -139,7 +139,7 @@ print()
 
 
 # ---------------------------------------------------------------------------
-# Step 4: Compact view — minimum legible cell size
+# Step 4: Compact view  -  minimum legible cell size
 # ---------------------------------------------------------------------------
 # These figure_kwargs push cell height and width to the smallest size where
 # 10 px row labels remain readable.  The min_height_px and min_width_px
@@ -150,7 +150,7 @@ print("=" * 60)
 
 COMPACT = {
     # Minimum viable cell for ~326 rows:
-    #   10 px cells + 8 px font → ~3 400 px total height (scrollable HTML).
+    #   10 px cells + 8 px font -> ~3 400 px total height (scrollable HTML).
     #   Going below cell_height_px=10 causes label overlap.
     "cell_height_px": 10,
     "cell_width_px":  10,       # square cells

@@ -1,5 +1,5 @@
 """
-Demo 3: Analytics — Comparing Production and Impact
+Demo 3: Analytics  -  Comparing Production and Impact
 ====================================================
 
 Builds on Demo 2. Applies three analytics modules to the evolution matrices:
@@ -81,7 +81,7 @@ print()
 
 
 # ===========================================================================
-# ANALYSIS 1: DeltaAnalyzer — Production vs Impact
+# ANALYSIS 1: DeltaAnalyzer  -  Production vs Impact
 # ===========================================================================
 print("=" * 60)
 print("Analysis 1: DeltaAnalyzer")
@@ -100,8 +100,8 @@ delta = DeltaAnalyzer(
 )
 
 stats = delta.summary_stats()
-print(f"  Production leads : {stats['ct1_leads_pct']:.1f}% of (meso × year) cells")
-print(f"  Impact leads     : {stats['ct2_leads_pct']:.1f}% of (meso × year) cells")
+print(f"  Production leads : {stats['ct1_leads_pct']:.1f}% of (meso x year) cells")
+print(f"  Impact leads     : {stats['ct2_leads_pct']:.1f}% of (meso x year) cells")
 print(f"  Mean delta       : {stats['mean_delta']:+.4f}")
 print(f"  Std delta        : {stats['std_delta']:.4f}")
 print(f"  Max production advantage : +{stats['max_ct1_advantage']:.4f}")
@@ -136,21 +136,21 @@ print()
 
 
 # ===========================================================================
-# ANALYSIS 2: TemporalDynamicsAnalyzer — Growth Patterns in Production
+# ANALYSIS 2: TemporalDynamicsAnalyzer  -  Growth Patterns in Production
 # ===========================================================================
 print("=" * 60)
 print("Analysis 2: TemporalDynamicsAnalyzer (Production)")
 print("=" * 60)
 print()
-print("  Pivot years: year-over-year active topic count change ≥ 20%")
+print("  Pivot years: year-over-year active topic count change >= 20%")
 print("  Trends:      per-meso classification over the full span")
 print()
 
 temporal = TemporalDynamicsAnalyzer(
     matrix_production,
     ct_label="Production",
-    active_threshold=0.05,       # meso is 'active' if coverage ≥ 5%
-    pivot_threshold_pct=20.0,    # flag years where active count shifts ≥ 20%
+    active_threshold=0.05,       # meso is 'active' if coverage >= 5%
+    pivot_threshold_pct=20.0,    # flag years where active count shifts >= 20%
     wave_min_entries=3,
 )
 
@@ -186,13 +186,13 @@ print()
 
 
 # ===========================================================================
-# ANALYSIS 3: PersistenceAnalyzer — Topic Stability in Impact
+# ANALYSIS 3: PersistenceAnalyzer  -  Topic Stability in Impact
 # ===========================================================================
 print("=" * 60)
 print("Analysis 3: PersistenceAnalyzer (Impact)")
 print("=" * 60)
 print()
-print("  Core     : active in ≥ 50% of years  (established knowledge fields)")
+print("  Core     : active in >= 50% of years  (established knowledge fields)")
 print("  Emerging : only active in recent years (growing research fronts)")
 print("  Sporadic : active irregularly          (niche or volatile topics)")
 print()

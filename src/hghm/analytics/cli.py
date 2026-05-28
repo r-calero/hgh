@@ -288,9 +288,9 @@ def compare(
             trends["corpus"] = lbl
             trends_frames.append(trends)
 
-        typer.echo(f"  [{lbl}] processed: {mat.shape[0]} topics × {mat.shape[1]} periods")
+        typer.echo(f"  [{lbl}] processed: {mat.shape[0]} topics x {mat.shape[1]} periods")
 
-    # ── Consolidated CSVs ─────────────────────────────────────────────────────
+    # -- Consolidated CSVs -----------------------------------------------------
     all_persist = pd.concat(persist_frames, ignore_index=True)
     all_persist.to_csv(output / "comparison_persist.csv", index=False)
     typer.echo(f"  saved: {output / 'comparison_persist.csv'}")
@@ -303,7 +303,7 @@ def compare(
     all_trends.to_csv(output / "comparison_trends.csv", index=False)
     typer.echo(f"  saved: {output / 'comparison_trends.csv'}")
 
-    # Pivot: classification × corpus (percentage)
+    # Pivot: classification x corpus (percentage)
     pivot = all_persist.pivot_table(
         index="classification", columns="corpus",
         values="percentage", fill_value=0,
@@ -311,7 +311,7 @@ def compare(
     pivot.to_csv(output / "comparison_persist_pivot.csv")
     typer.echo(f"  saved: {output / 'comparison_persist_pivot.csv'}")
 
-    # ── Chart 1: Persistence classification — grouped bar ─────────────────────
+    # -- Chart 1: Persistence classification  -  grouped bar ---------------------
     CLASS_ORDER = ["core", "emerging", "declining", "sporadic", "inactive"]
     fig1 = go.Figure()
     for i, lbl in enumerate(label):
@@ -322,10 +322,10 @@ def compare(
             x=CLASS_ORDER,
             y=[float(col_data.get(c, 0)) for c in CLASS_ORDER],
             marker_color=color,
-            hovertemplate=f"{lbl} — %{{x}}: %{{y:.1f}}%<extra></extra>",
+            hovertemplate=f"{lbl}  -  %{{x}}: %{{y:.1f}}%<extra></extra>",
         ))
     fig1.update_layout(
-        title="Persistence Classification — Comparison",
+        title="Persistence Classification  -  Comparison",
         barmode="group",
         xaxis_title="Classification",
         yaxis_title="% of meso topics",
@@ -338,7 +338,7 @@ def compare(
     fig1.write_html(str(output / "comparison_persist.html"))
     typer.echo(f"  saved: {output / 'comparison_persist.html'}")
 
-    # ── Chart 2: Trend direction distribution — stacked bar ───────────────────
+    # -- Chart 2: Trend direction distribution  -  stacked bar -------------------
     TREND_ORDER = ["increasing", "stable", "decreasing"]
     TREND_COLORS = {
         "increasing": "#2ca02c",
@@ -366,10 +366,10 @@ def compare(
             x=sub["corpus"],
             y=sub["pct"].fillna(0),
             marker_color=TREND_COLORS[trend],
-            hovertemplate=f"{trend} — %{{x}}: %{{y:.1f}}%<extra></extra>",
+            hovertemplate=f"{trend}  -  %{{x}}: %{{y:.1f}}%<extra></extra>",
         ))
     fig2.update_layout(
-        title="Trend Direction Distribution — Comparison",
+        title="Trend Direction Distribution  -  Comparison",
         barmode="stack",
         xaxis_title="Corpus",
         yaxis_title="% of meso topics",
@@ -382,4 +382,4 @@ def compare(
     fig2.write_html(str(output / "comparison_trends.html"))
     typer.echo(f"  saved: {output / 'comparison_trends.html'}")
 
-    typer.echo(f"\nOutput → {output}")
+    typer.echo(f"\nOutput -> {output}")

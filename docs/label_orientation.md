@@ -50,7 +50,7 @@ fig = plot_hierarchical_heatmap(
     title="Standard View",
     output_html="vertical.html"
 )
-# Macro labels appear vertically (90° rotation)
+# Macro labels appear vertically (90 degrees rotation)
 ```
 
 ### Example 2: Horizontal Labels
@@ -66,7 +66,7 @@ fig = plot_hierarchical_heatmap(
     },
     output_html="horizontal.html"
 )
-# Macro labels appear horizontally (0° rotation)
+# Macro labels appear horizontally (0 degrees rotation)
 ```
 
 ### Example 3: Compact Style with Horizontal Labels
@@ -93,41 +93,41 @@ fig = plot_hierarchical_heatmap(
 ## When to Use Each Orientation
 
 ### Use Vertical (Default)
-- ✅ Standard visualizations with 5+ rows per macro
-- ✅ When macro labels are long
-- ✅ Traditional scientific publications
+- [ok] Standard visualizations with 5+ rows per macro
+- [ok] When macro labels are long
+- [ok] Traditional scientific publications
 
 ### Use Horizontal
-- ✅ When many zero rows are filtered (1-3 rows per macro)
-- ✅ Compact visualizations
-- ✅ When you want labels to be more prominent
-- ✅ Dashboard or presentation views
+- [ok] When many zero rows are filtered (1-3 rows per macro)
+- [ok] Compact visualizations
+- [ok] When you want labels to be more prominent
+- [ok] Dashboard or presentation views
 
 ## Visual Comparison
 
 ```
 VERTICAL (default):
-┌────────────┐
+┌------------┐
 │            │ M
 │  Heatmap   │ a
 │            │ c
 │            │ r
 │            │ o
-└────────────┘
+└------------┘
 
 HORIZONTAL:
-┌────────────┐
+┌------------┐
 │            │ 
-│  Heatmap   │ Macro Topic ──→
+│  Heatmap   │ Macro Topic --->
 │            │ 
-└────────────┘
+└------------┘
 ```
 
 ## Implementation Details
 
 The feature works by controlling the `textangle` parameter in Plotly annotations:
-- `textangle=90` → Vertical (rotated 90°)
-- `textangle=0` → Horizontal (no rotation)
+- `textangle=90` -> Vertical (rotated 90 degrees)
+- `textangle=0` -> Horizontal (no rotation)
 
 The label positioning (`label_mode`: 'center' or 'top') still works with both orientations.
 
@@ -177,7 +177,7 @@ This creates three HTML files:
 
 ## Backward Compatibility
 
-✅ Fully backward compatible. Existing code continues to work with vertical labels (default).
+[ok] Fully backward compatible. Existing code continues to work with vertical labels (default).
 
 ## Configuration Reference
 

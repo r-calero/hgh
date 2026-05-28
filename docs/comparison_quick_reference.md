@@ -84,14 +84,14 @@ fig = plot_hierarchical_heatmap_comparison(
 
 ## Requirements Checklist
 
-✅ All matrices must have:
+[ok] All matrices must have:
 - [ ] Same number of rows
 - [ ] Same number of columns  
 - [ ] Same row labels (meso topics)
 - [ ] Same column labels (years)
 - [ ] Values in [0, 1] range
 
-✅ Labels:
+[ok] Labels:
 - [ ] Number of labels = Number of matrices
 
 ## Styling Options
