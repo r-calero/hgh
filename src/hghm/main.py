@@ -68,6 +68,23 @@ _PAPER_SIZES_IN: Dict[str, Tuple[float, Optional[float]]] = {
 _STATIC_FORMATS = {"pdf", "svg", "png", "tiff", "eps", "webp"}
 
 
+def _export_matrices(
+    matrices: List[pd.DataFrame],
+    labels: List[str],
+    export: Optional[dict],
+) -> None:
+    """Write each matrix to CSV inside export['matrices_dir'] when set."""
+    d = (export or {}).get("matrices_dir")
+    if d is None:
+        return
+    out_dir = Path(d)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    for mat, lbl in zip(matrices, labels):
+        slug = lbl.lower().replace(" ", "_").replace("/", "_").replace("-", "_")
+        slug = "_".join(p for p in slug.split("_") if p)
+        mat.to_csv(out_dir / f"{slug}.csv")
+
+
 def _export_figure(
     fig: go.Figure,
     export: Optional[dict],
@@ -819,6 +836,8 @@ def build_comparison_heatmap(
         return_figure=True,
     )
 
+    _export_matrices(matrices, labels, export)
+
     if fig is not None:
         html_p = Path(out_html) if out_html is not None else None
         exp = dict(export or {})
@@ -838,6 +857,7 @@ def build_multi_hghm(
     focal_units: Optional[Sequence[str]] = None,
     focal_unit_col: str = "focal_unit",
     kind: Kind = "impact",
+    kinds: Optional[Sequence[Kind]] = None,
     normalization: str = "coverage",
     title: Optional[str] = None,
     trace_level: str = "macro",
@@ -881,7 +901,12 @@ def build_multi_hghm(
     focal_unit_col:
         Column name that identifies the focal unit (used when source is a path).
     kind:
-        Event type to visualize: "production" or "impact".
+        Event type to visualize: "production" or "impact".  Ignored when
+        ``kinds`` is set.
+    kinds:
+        When set, produces one panel per (unit, kind) combination, interleaved
+        as [u1-k1, u1-k2, u2-k1, u2-k2, ...].  No delta panel.
+        Overrides ``kind`` when provided.
     align_periods:
         Trim all matrices to the intersection of their column sets (default True).
     (remaining parameters identical to build_grid_heatmap)
@@ -896,26 +921,37 @@ def build_multi_hghm(
     hierarchy = HierarchyIndex.from_csv(str(taxonomy))
     classification_df = pd.read_csv(str(taxonomy))
 
-    matrices_dict = mewb.evolution_matrices(
-        hierarchy,
-        focal_units=units,
-        kind=kind,
-        normalization_mode=normalization,
-        leaf_level_in_data=leaf_level_in_data,
-        target_level=row_level,
-        value_field=value_field,
-        hill_q=hill_q,
-        hill_base=hill_base,
+    active_kinds = kinds if kinds is not None else [kind]
+
+    matrices: List[pd.DataFrame] = []
+    labels: List[str] = []
+
+    for unit in units:
+        for k in active_kinds:
+            mat_dict = mewb.evolution_matrices(
+                hierarchy,
+                focal_units=[unit],
+                kind=k,
+                normalization_mode=normalization,
+                leaf_level_in_data=leaf_level_in_data,
+                target_level=row_level,
+                value_field=value_field,
+                hill_q=hill_q,
+                hill_base=hill_base,
+            )
+            mat = list(mat_dict.values())[0]
+            matrices.append(_trim_periods(mat, period_start, period_end))
+            label = unit if kinds is None else f"{unit}  -  {k.title()}"
+            labels.append(label)
+
+    kind_label = (
+        " / ".join(k.title() for k in active_kinds)
+        if kinds is not None
+        else kind.title()
     )
-
-    labels = list(matrices_dict.keys())
-    matrices = list(matrices_dict.values())
-
-    matrices = [_trim_periods(m, period_start, period_end) for m in matrices]
-
     fig_title = title or (
-        f"HGHM Multi-unit  -  {kind.title()} ({normalization})  -  "
-        + ", ".join(labels)
+        f"HGHM Multi-unit  -  {kind_label} ({normalization})  -  "
+        + ", ".join(units)
     )
 
     fig = plot_hierarchical_heatmap_comparison(
@@ -934,6 +970,8 @@ def build_multi_hghm(
         auto_open=False,
         return_figure=True,
     )
+
+    _export_matrices(matrices, labels, export)
 
     if fig is not None:
         html_p = Path(out_html) if out_html is not None else None
