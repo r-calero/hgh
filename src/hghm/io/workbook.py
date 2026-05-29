@@ -8,6 +8,9 @@ import numpy as np
 import pandas as pd
 
 Kind = Literal["production", "impact"]
+
+# Preserves empty years in CSV round-trips without contributing to the matrix.
+_EMPTY_PERIOD_TOPIC = "__empty__"
 ValueField = Literal["count", "percent"]
 
 # Supported normalization modes
@@ -155,6 +158,8 @@ class EvolutionWorkbook:
 
             for _, row in df.iterrows():
                 leaf = str(row[self.topic_col]).strip()
+                if leaf == _EMPTY_PERIOD_TOPIC:
+                    continue
                 w = float(row[weight_col])
 
                 if leaf_level_in_data == target_level:
@@ -266,6 +271,7 @@ class EvolutionWorkbook:
         *,
         focal_unit: str = "",
         event_types: Optional[Sequence[Kind]] = None,
+        fill_empty_years: bool = False,
     ) -> Path:
         """
         Export production and/or impact data to a long-format CSV.
@@ -273,6 +279,10 @@ class EvolutionWorkbook:
         Output columns: [focal_unit,] year, event_type, <topic_col>, <count_col>, <percent_col>.
         focal_unit column is omitted when the argument is empty.
         The file can be reloaded with CSVEvolutionWorkbook.
+
+        Empty-sheet years always produce a placeholder row so they survive as
+        zero columns after a round-trip.  fill_empty_years=True additionally
+        fills numeric year gaps within the observed range.
         """
         out_path = Path(out_path)
         kinds: List[Kind] = list(event_types) if event_types is not None else (
@@ -282,17 +292,41 @@ class EvolutionWorkbook:
 
         rows = []
         for kind in kinds:
-            for blk in self.iter_blocks(kind):
-                for _, row in blk.df.iterrows():
+            d = self.production if kind == "production" else self.impact
+            known_periods = self.periods(kind)
+
+            if fill_empty_years:
+                numeric = sorted(int(p) for p in known_periods if str(p).isdigit())
+                all_periods = (
+                    [str(y) for y in range(numeric[0], numeric[-1] + 1)]
+                    if numeric else list(known_periods)
+                )
+            else:
+                all_periods = list(known_periods)
+
+            for period in all_periods:
+                df = d.get(period)
+                if df is None or df.empty:
                     entry: dict = {}
                     if focal_unit:
                         entry["focal_unit"] = focal_unit
-                    entry["year"] = blk.period
+                    entry["year"] = period
                     entry["event_type"] = kind
-                    entry[self.topic_col] = row[self.topic_col]
-                    entry[self.count_col] = row[self.count_col]
-                    entry[self.percent_col] = row[self.percent_col]
+                    entry[self.topic_col] = _EMPTY_PERIOD_TOPIC
+                    entry[self.count_col] = 0
+                    entry[self.percent_col] = 0.0
                     rows.append(entry)
+                else:
+                    for _, row in df.iterrows():
+                        entry = {}
+                        if focal_unit:
+                            entry["focal_unit"] = focal_unit
+                        entry["year"] = period
+                        entry["event_type"] = kind
+                        entry[self.topic_col] = row[self.topic_col]
+                        entry[self.count_col] = row[self.count_col]
+                        entry[self.percent_col] = row[self.percent_col]
+                        rows.append(entry)
 
         pd.DataFrame(rows).to_csv(out_path, index=False)
         return out_path

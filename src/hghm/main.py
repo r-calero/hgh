@@ -904,9 +904,8 @@ def build_multi_hghm(
         Event type to visualize: "production" or "impact".  Ignored when
         ``kinds`` is set.
     kinds:
-        When set, produces one panel per (unit, kind) combination, interleaved
-        as [u1-k1, u1-k2, u2-k1, u2-k2, ...].  No delta panel.
-        Overrides ``kind`` when provided.
+        Multiple event types per unit (e.g. ["production", "impact"]).
+        Panels are ordered as unit-major, kind-minor.  Overrides kind.
     align_periods:
         Trim all matrices to the intersection of their column sets (default True).
     (remaining parameters identical to build_grid_heatmap)
