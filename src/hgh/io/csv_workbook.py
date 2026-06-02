@@ -5,7 +5,7 @@ from typing import Dict, List, Optional, Sequence, Tuple, Union
 
 import pandas as pd
 
-from hghm.io.workbook import EvolutionWorkbook, Kind
+from hgh.io.workbook import EvolutionWorkbook, Kind
 
 
 class CSVEvolutionWorkbook(EvolutionWorkbook):

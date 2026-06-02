@@ -20,7 +20,7 @@ def merge(
     dry_run: bool = typer.Option(False, help="Report without writing any files"),
 ) -> None:
     """Merge and deduplicate WoS split files from a folder."""
-    from hghm.io.wos.merge import merge_folder
+    from hgh.io.wos.merge import merge_folder
 
     try:
         destination, n_unique, n_total = merge_folder(
@@ -55,7 +55,7 @@ def label(
     force: bool = typer.Option(False, help="Overwrite output if it already exists"),
 ) -> None:
     """Label a merged WoS file with citation-topic taxonomy fields (AT/ET/IT)."""
-    from hghm.io.wos.label import label_file
+    from hgh.io.wos.label import label_file
 
     filename = (
         'papers_all_articles.txt'
@@ -94,7 +94,7 @@ def indicators(
     output_dir: Optional[Path] = typer.Option(None, "-o", "--output-dir", help="Output directory (default: folder)"),
 ) -> None:
     """Compute yearly bibliometric indicators and ego-networks from a labeled WoS file."""
-    from hghm.io.wos.indicators import compute_indicators
+    from hgh.io.wos.indicators import compute_indicators
 
     prefix = 'papers_all_articles' if target == 'papers' else 'citing_papers_all_articles'
     labeled_file = input_file or (folder / f'{prefix}_labeled.txt')
@@ -125,7 +125,7 @@ def build_wb(
     period: Optional[str] = typer.Option(None, "-p", "--period", help="Filter: start_year-end_year"),
 ) -> None:
     """Convert indicators stats/ output into an EvolutionWorkbook-compatible Excel file."""
-    from hghm.io.wos.workbook import indicators_to_workbook
+    from hgh.io.wos.workbook import indicators_to_workbook
 
     if not production_stats and not impact_stats:
         typer.echo("Error: provide --production and/or --impact stats directory.")
@@ -154,7 +154,7 @@ def evolution(
     auto_open: bool = typer.Option(False, help="Open HTML in browser after saving"),
 ) -> None:
     """Visualise a local-evolution CSV: annual citations, cumulative growth and active topics."""
-    from hghm.io.wos.evolution import plot_evolution
+    from hgh.io.wos.evolution import plot_evolution
 
     try:
         fig = plot_evolution(
@@ -188,7 +188,7 @@ def evolution_compare(
 ) -> None:
     """Compare N citation-evolution series on a shared timeline (normalised citations,
     active topics, and annual growth rate). Repeat --source / --label for each corpus."""
-    from hghm.io.wos.evolution import plot_evolution_comparison
+    from hgh.io.wos.evolution import plot_evolution_comparison
 
     if len(source) != len(label):
         typer.echo(f"Error: {len(source)} --source(s) but {len(label)} --label(s). They must match.")

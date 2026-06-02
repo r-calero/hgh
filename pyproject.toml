@@ -3,7 +3,7 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [project]
-name = "hghm"
+name = "hgh"
 version = "0.1.0"
 description = "Hierarchical grid heatmap visualization and bibliometric analytics"
 readme = "README.md"
@@ -40,10 +40,10 @@ export = ["kaleido"]
 all    = ["kaleido", "pytest", "dash"]
 
 [project.urls]
-Repository = "https://github.com/rcalero/hghm"
+Repository = "https://github.com/rcalero/hgh"
 
 [project.scripts]
-hghm = "hghm.cli:app"
+hgh = "hgh.cli:app"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/hghm"]
+packages = ["src/hgh"]

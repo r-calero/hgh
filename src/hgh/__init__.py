@@ -1,8 +1,8 @@
-from hghm.io.workbook import EvolutionWorkbook
-from hghm.io.csv_workbook import CSVEvolutionWorkbook, MultipleCSVEvolutionWorkbook
-from hghm.io.hierarchy import HierarchyIndex
+from hgh.io.workbook import EvolutionWorkbook
+from hgh.io.csv_workbook import CSVEvolutionWorkbook, MultipleCSVEvolutionWorkbook
+from hgh.io.hierarchy import HierarchyIndex
 
-from hghm.viz.figure import (
+from hgh.viz.figure import (
     StackedHeatmapFigure,
     ComparisonHeatmapFigure,
     plot_hierarchical_heatmap,
@@ -10,14 +10,14 @@ from hghm.viz.figure import (
     get_figure_for_dash,
 )
 
-from hghm.analytics.temporal import TemporalDynamicsAnalyzer
-from hghm.analytics.persistence import PersistenceAnalyzer
-from hghm.analytics.delta import DeltaAnalyzer
+from hgh.analytics.temporal import TemporalDynamicsAnalyzer
+from hgh.analytics.persistence import PersistenceAnalyzer
+from hgh.analytics.delta import DeltaAnalyzer
 
-from hghm.main import (
+from hgh.main import (
     build_grid_heatmap,
     build_comparison_heatmap,
-    build_multi_hghm,
+    build_multi_hgh,
     run_temporal_analysis,
     run_persistence_analysis,
     run_delta_analysis,
@@ -38,7 +38,7 @@ __all__ = [
     "DeltaAnalyzer",
     "build_grid_heatmap",
     "build_comparison_heatmap",
-    "build_multi_hghm",
+    "build_multi_hgh",
     "run_temporal_analysis",
     "run_persistence_analysis",
     "run_delta_analysis",

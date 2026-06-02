@@ -236,7 +236,7 @@ wheels = [
 ]
 
 [[package]]
-name = "hghm"
+name = "hgh"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [

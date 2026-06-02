@@ -1,10 +1,10 @@
 """
-High-level pipeline and analysis interfaces for the hghm package.
+High-level pipeline and analysis interfaces for the hgh package.
 
 Importable as a library:
-  from hghm.main import build_grid_heatmap, run_temporal_analysis
+  from hgh.main import build_grid_heatmap, run_temporal_analysis
 
-CLI entry point: hghm.cli (Typer-based).
+CLI entry point: hgh.cli (Typer-based).
 """
 
 from __future__ import annotations
@@ -15,10 +15,10 @@ from typing import Dict, List, Optional, Sequence, Tuple, Union
 import pandas as pd
 import plotly.graph_objects as go
 
-from hghm.io.workbook import EvolutionWorkbook, Kind
-from hghm.io.hierarchy import HierarchyIndex
-from hghm.io.csv_workbook import CSVEvolutionWorkbook, MultipleCSVEvolutionWorkbook
-from hghm.viz.figure import plot_hierarchical_heatmap, plot_hierarchical_heatmap_comparison
+from hgh.io.workbook import EvolutionWorkbook, Kind
+from hgh.io.hierarchy import HierarchyIndex
+from hgh.io.csv_workbook import CSVEvolutionWorkbook, MultipleCSVEvolutionWorkbook
+from hgh.viz.figure import plot_hierarchical_heatmap, plot_hierarchical_heatmap_comparison
 
 # ---------------------------------------------------------------------------
 # Internal helpers
@@ -336,7 +336,7 @@ def run_temporal_analysis(
     dict with keys: pivot_years, adoption_waves, trends, activity_timeline,
     growth_rates, aggregate_metrics (all pd.DataFrame).
     """
-    from hghm.analytics.temporal import (
+    from hgh.analytics.temporal import (
         TemporalDynamicsAnalyzer,
         plot_pivot_years,
         plot_trend_distribution,
@@ -407,7 +407,7 @@ def run_persistence_analysis(
     dict with keys: persistence_profiles, detected_bands, classification_summary,
     aggregate_metrics (all pd.DataFrame).
     """
-    from hghm.analytics.persistence import (
+    from hgh.analytics.persistence import (
         PersistenceAnalyzer,
         plot_persistence_bands,
         plot_classification_pie,
@@ -487,7 +487,7 @@ def run_delta_analysis(
     top_differences, comparison_long (all pd.DataFrame).
     When taxonomy is provided, also includes dominance_by_macro.
     """
-    from hghm.analytics.delta import DeltaAnalyzer, plot_delta_heatmap, plot_dominance_map
+    from hgh.analytics.delta import DeltaAnalyzer, plot_delta_heatmap, plot_dominance_map
 
     analyzer = DeltaAnalyzer(ct1, ct2, ct1_label, ct2_label, threshold)
 
@@ -567,8 +567,8 @@ def run_compare_analysis(
       - metrics           : aggregate metrics per corpus
       - trends_all        : combined compute_trends rows (+ corpus column)
     """
-    from hghm.analytics.persistence import PersistenceAnalyzer
-    from hghm.analytics.temporal import TemporalDynamicsAnalyzer
+    from hgh.analytics.persistence import PersistenceAnalyzer
+    from hgh.analytics.temporal import TemporalDynamicsAnalyzer
     import plotly.graph_objects as go
     import plotly.colors as pc
 
@@ -805,7 +805,7 @@ def build_comparison_heatmap(
             labels.append(lbl)
 
     if show_delta:
-        from hghm.analytics.delta import DeltaAnalyzer
+        from hgh.analytics.delta import DeltaAnalyzer
         delta_mat = DeltaAnalyzer(matrices[0], matrices[1], labels[0], labels[1], 0.0).delta
         d_lbl = delta_label or f"Delta ({labels[0]} - {labels[1]})"
         matrices.append(delta_mat)
@@ -850,7 +850,7 @@ def build_comparison_heatmap(
     return fig
 
 
-def build_multi_hghm(
+def build_multi_hgh(
     *,
     source: Union[str, Path, MultipleCSVEvolutionWorkbook],
     taxonomy: Union[str, Path],
@@ -910,39 +910,44 @@ def build_multi_hghm(
         Trim all matrices to the intersection of their column sets (default True).
     (remaining parameters identical to build_grid_heatmap)
     """
-    if isinstance(source, (str, Path)):
-        mewb = MultipleCSVEvolutionWorkbook(source, focal_unit_col=focal_unit_col)
-    else:
-        mewb = source
-
-    units = list(focal_units) if focal_units is not None else mewb.focal_units()
-
     hierarchy = HierarchyIndex.from_csv(str(taxonomy))
     classification_df = pd.read_csv(str(taxonomy))
 
     active_kinds = kinds if kinds is not None else [kind]
 
+    # Resolve source to [(EvolutionWorkbook, label), ...].
+    # Direct mode: source is [(wb, label), ...]
+    # CSV mode:    source is a path or MultipleCSVEvolutionWorkbook
+    if isinstance(source, (list, tuple)) and source and isinstance(source[0], tuple):
+        wb_pairs = list(source)
+    else:
+        if isinstance(source, (str, Path)):
+            mewb = MultipleCSVEvolutionWorkbook(source, focal_unit_col=focal_unit_col)
+        else:
+            mewb = source
+        units = list(focal_units) if focal_units is not None else mewb.focal_units()
+        wb_pairs = [(mewb.get(u), u) for u in units]
+
     matrices: List[pd.DataFrame] = []
     labels: List[str] = []
 
-    for unit in units:
+    for wb, unit_label in wb_pairs:
         for k in active_kinds:
-            mat_dict = mewb.evolution_matrices(
-                hierarchy,
-                focal_units=[unit],
-                kind=k,
-                normalization_mode=normalization,
+            mat = wb.evolution_matrix(
+                hierarchy=hierarchy,
                 leaf_level_in_data=leaf_level_in_data,
                 target_level=row_level,
+                kind=k,
                 value_field=value_field,
+                normalization_mode=normalization,
                 hill_q=hill_q,
                 hill_base=hill_base,
             )
-            mat = list(mat_dict.values())[0]
             matrices.append(_trim_periods(mat, period_start, period_end))
-            label = unit if kinds is None else f"{unit}  -  {k.title()}"
+            label = unit_label if kinds is None else f"{unit_label}  -  {k.title()}"
             labels.append(label)
 
+    unit_labels = [lbl for _, lbl in wb_pairs]
     kind_label = (
         " / ".join(k.title() for k in active_kinds)
         if kinds is not None
@@ -950,7 +955,7 @@ def build_multi_hghm(
     )
     fig_title = title or (
         f"HGHM Multi-unit  -  {kind_label} ({normalization})  -  "
-        + ", ".join(units)
+        + ", ".join(unit_labels)
     )
 
     fig = plot_hierarchical_heatmap_comparison(

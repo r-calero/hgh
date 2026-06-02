@@ -1,4 +1,4 @@
-"""Typer CLI commands for hghm analytics submodules."""
+"""Typer CLI commands for hgh analytics submodules."""
 
 from __future__ import annotations
 
@@ -21,7 +21,7 @@ def temporal(
 ) -> None:
     """Temporal dynamics analysis for a CT evolution matrix."""
     import pandas as pd
-    from hghm.analytics.temporal import (
+    from hgh.analytics.temporal import (
         TemporalDynamicsAnalyzer,
         plot_pivot_years,
         plot_trend_distribution,
@@ -95,7 +95,7 @@ def persist(
 ) -> None:
     """Persistence analysis for a CT evolution matrix."""
     import pandas as pd
-    from hghm.analytics.persistence import (
+    from hgh.analytics.persistence import (
         PersistenceAnalyzer,
         plot_classification_pie,
         plot_persistence_bands,
@@ -162,7 +162,7 @@ def delta(
 ) -> None:
     """Delta analysis between two CT evolution matrices."""
     import pandas as pd
-    from hghm.analytics.delta import DeltaAnalyzer, plot_delta_heatmap, plot_dominance_map
+    from hgh.analytics.delta import DeltaAnalyzer, plot_delta_heatmap, plot_dominance_map
 
     output.mkdir(parents=True, exist_ok=True)
 
@@ -229,10 +229,10 @@ def compare(
     import plotly.graph_objects as go
     import plotly.colors as pc
     from rich.console import Console
-    from hghm.io.workbook import EvolutionWorkbook
-    from hghm.io.hierarchy import HierarchyIndex
-    from hghm.analytics.persistence import PersistenceAnalyzer
-    from hghm.analytics.temporal import TemporalDynamicsAnalyzer
+    from hgh.io.workbook import EvolutionWorkbook
+    from hgh.io.hierarchy import HierarchyIndex
+    from hgh.analytics.persistence import PersistenceAnalyzer
+    from hgh.analytics.temporal import TemporalDynamicsAnalyzer
 
     if len(source) != len(label):
         typer.echo(f"Error: {len(source)} --source(s) but {len(label)} --label(s). They must match.")

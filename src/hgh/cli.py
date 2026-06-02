@@ -1,16 +1,16 @@
-"""Top-level Typer CLI for the hghm package.
+"""Top-level Typer CLI for the hgh package.
 
 Entry point registered in pyproject.toml:
-  hghm = "hghm.cli:app"
+  hgh = "hgh.cli:app"
 
 Commands
 --------
-  hghm heatmap          -- build a hierarchical heatmap from a workbook + taxonomy
-  hghm analytics ...    -- temporal / persistence / delta analysis
-  hghm wos merge        -- merge WoS split files
-  hghm wos label        -- label merged file with taxonomy topics
-  hghm wos indicators   -- compute yearly bibliometric indicators
-  hghm wos build-wb     -- convert indicators output to EvolutionWorkbook Excel
+  hgh heatmap          -- build a hierarchical heatmap from a workbook + taxonomy
+  hgh analytics ...    -- temporal / persistence / delta analysis
+  hgh wos merge        -- merge WoS split files
+  hgh wos label        -- label merged file with taxonomy topics
+  hgh wos indicators   -- compute yearly bibliometric indicators
+  hgh wos build-wb     -- convert indicators output to EvolutionWorkbook Excel
 """
 
 from __future__ import annotations
@@ -21,12 +21,12 @@ from typing import List, Optional
 import typer
 from rich.console import Console
 
-from hghm.analytics.cli import app as analytics_app
-from hghm.io.wos.cli import app as wos_app
+from hgh.analytics.cli import app as analytics_app
+from hgh.io.wos.cli import app as wos_app
 
 _console = Console()
 
-app = typer.Typer(help="hghm  -  Hierarchical Grid Heatmap toolkit.")
+app = typer.Typer(help="hgh  -  Hierarchical Grid Heatmap toolkit.")
 app.add_typer(analytics_app, name="analytics")
 app.add_typer(wos_app, name="wos")
 
@@ -49,9 +49,9 @@ def heatmap(
 ) -> None:
     """Build a Hierarchical Ego-Network Evolution Heatmap from a workbook and taxonomy."""
     import pandas as pd
-    from hghm.io.workbook import EvolutionWorkbook
-    from hghm.io.hierarchy import HierarchyIndex
-    from hghm.viz.figure import plot_hierarchical_heatmap
+    from hgh.io.workbook import EvolutionWorkbook
+    from hgh.io.hierarchy import HierarchyIndex
+    from hgh.viz.figure import plot_hierarchical_heatmap
 
     measure_clean = measure.strip().lower()
     if measure_clean not in {"production", "impact", "both"}:
@@ -140,9 +140,9 @@ def heatmap_compare(
 ) -> None:
     """Compare N Hierarchical Ego-Network Evolution Heatmaps side-by-side."""
     import pandas as pd
-    from hghm.io.workbook import EvolutionWorkbook
-    from hghm.io.hierarchy import HierarchyIndex
-    from hghm.viz.figure import plot_hierarchical_heatmap_comparison
+    from hgh.io.workbook import EvolutionWorkbook
+    from hgh.io.hierarchy import HierarchyIndex
+    from hgh.viz.figure import plot_hierarchical_heatmap_comparison
 
     if len(source) != len(label):
         typer.echo(f"Error: {len(source)} --source(s) but {len(label)} --label(s). They must match.")
