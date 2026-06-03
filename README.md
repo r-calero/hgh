@@ -24,9 +24,9 @@ pip install hgh[export]
 from hgh.main import build_hgh
 
 build_hgh(
-    excel_path="workbook.xlsx",
-    classification_csv="taxonomy.csv",
-    measure="impact",
+    source="workbook.xlsx",
+    taxonomy="taxonomy.csv",
+    kind="impact",
     normalization="coverage",
     out_html="output.html",
 )
@@ -181,12 +181,13 @@ Static formats require `pip install hgh[export]`.
 
 ```bash
 # Single workbook heatmap
-hgh heneh --excel-path workbook.xlsx --taxonomy taxonomy.csv \
-          --measure impact --normalization coverage --out-html output.html
+hgh heneh --excel workbook.xlsx --taxonomy taxonomy.csv \
+          --measure impact --normalization coverage --output output.html
 
 # Side-by-side comparison
-hgh heneh-compare --sources a.xlsx b.xlsx --labels "Unit A" "Unit B" \
-                  --taxonomy taxonomy.csv --out-html comparison.html
+hgh heneh-compare --source a.xlsx --source b.xlsx \
+                  --label "Unit A" --label "Unit B" \
+                  --taxonomy taxonomy.csv --output comparison.html
 ```
 
 ## Use in notebooks and applications
@@ -297,9 +298,9 @@ st.plotly_chart(fig, use_container_width=True)
 
 | Function | Description |
 |---|---|
-| `build_hgh_multiple` | N-unit side-by-side HGHM from CSV or workbook list |
+| `build_hgh` | Single workbook heatmap (Excel or CSV) |
+| `build_hgh_multiple` | N-unit side-by-side from CSV or workbook list |
 | `build_hgh_comparison` | Two-unit comparison with optional delta panel |
-| `build_hgh` | Single Excel workbook heatmap |
 | `run_temporal_analysis` | Pivot years, adoption waves, trend detection |
 | `run_persistence_analysis` | Core/emerging/declining/sporadic classification |
 | `run_delta_analysis` | Cell-level delta and dominance between two matrices |
