@@ -1,445 +1,325 @@
-# Hierarchical Heatmap Visualization Package
+# hgh - Hierarchical Grid Heatmap
 
-A standalone Python package for creating beautiful stacked hierarchical heatmaps from evolution matrices, perfect for visualizing temporal trends across hierarchical categories.
-
-## Features
-
--  **Beautiful Visualizations**: Professional, publication-ready heatmaps
-- 🔲 **Square Cells**: Configurable cell dimensions with automatic sizing
--  **Hierarchical Data**: Built for macro->meso hierarchies
--  **Flexible Filtering**: Filter by macro topics, remove zero rows, hide empty categories
-- 🌈 **Customizable Colors**: Choose from any Plotly colorscale
--  **Responsive**: Auto-sizing with min/max constraints
--  **Easy Integration**: Works standalone or with Dash/Streamlit
-- 💾 **Export Ready**: Save as interactive HTML files
+Python package for building hierarchical evolution heatmaps from bibliometric data.
+Designed for visualizing how thematic structures evolve across time at micro, meso,
+and macro levels of a topic taxonomy.
 
 ## Installation
 
-### Requirements
+```bash
+pip install hgh
+```
+
+Static image export (PDF, PNG, SVG) requires kaleido:
 
 ```bash
-pip install pandas numpy plotly
+pip install hgh[export]
 ```
 
-### Quick Setup
+## Quick start
 
-Simply copy `hierarchical_heatmap.py` into your project directory and import it:
-
-```python
-from hierarchical_heatmap import plot_hierarchical_heatmap
-```
-
-## Quick Start
-
-### Basic Usage
+### Single workbook (Excel)
 
 ```python
-import pandas as pd
-from hierarchical_heatmap import plot_hierarchical_heatmap
+from hgh.main import build_grid_heatmap
 
-# Your pre-normalized evolution matrix (values in [0, 1])
-# Index = meso topics, Columns = years
-evolution_matrix = pd.DataFrame(...)
-
-# Your classification hierarchy
-# Must have at least 'macro' and 'meso' columns
-classification_df = pd.DataFrame({
-    'macro': ['1 Clinical Sciences', '1 Clinical Sciences', '2 Physics', ...],
-    'meso': ['1.1 Cardiology', '1.2 Neurology', '2.1 Quantum Physics', ...]
-})
-
-# Create visualization
-fig = plot_hierarchical_heatmap(
-    evolution_matrix=evolution_matrix,
-    classification_df=classification_df,
-    title="Research Evolution 2015-2024",
-    output_html="heatmap.html"
+build_grid_heatmap(
+    excel_path="workbook.xlsx",
+    classification_csv="taxonomy.csv",
+    measure="impact",
+    normalization="coverage",
+    out_html="output.html",
 )
 ```
 
-### Run the Demo
+### Multi-unit comparison from CSV
 
 ```python
-from hierarchical_heatmap import create_example_data, plot_hierarchical_heatmap
+from hgh.main import build_multi_hgh
 
-# Generate example data
-evolution_matrix, classification_df = create_example_data()
-
-# Create visualization
-fig = plot_hierarchical_heatmap(
-    evolution_matrix=evolution_matrix,
-    classification_df=classification_df,
-    title="Example Heatmap",
-    output_html="demo.html",
-    auto_open=True
+build_multi_hgh(
+    source="multi_long.csv",
+    taxonomy="taxonomy.csv",
+    focal_units=["Unit A", "Unit B"],
+    kinds=["production", "impact"],
+    normalization="coverage",
+    export={"html": "comparison.html", "pdf": True, "paper": "a4-landscape", "dpi": 300},
+    show=False,
 )
 ```
 
-## Parameters Reference
-
-### Main Function: `plot_hierarchical_heatmap()`
-
-#### Required Parameters
-
-- **`evolution_matrix`** (DataFrame): Matrix with meso topics as index, years as columns. Values must be normalized to [0, 1].
-- **`classification_df`** (DataFrame): Hierarchy with at least macro and meso level columns.
-- **`title`** (str): Title for the visualization.
-
-#### Optional Parameters
-
-**Hierarchy Configuration:**
-- **`macro_level`** (str, default="macro"): Column name for macro (top) level
-- **`meso_level`** (str, default="meso"): Column name for meso (middle) level
-
-**Data Selection:**
-- **`years`** (list, optional): Custom year labels. If None, uses matrix columns
-- **`macro_filter`** (list, optional): List of macro topics to show. None = show all
-
-**Filtering Options:**
-- **`filter_zero_rows`** (bool, default=True): Remove all-zero meso rows
-- **`hide_empty_macros`** (bool, default=False): Hide macros with no data
-
-**Visual Customization:**
-- **`colorscales`** (list, optional): List of Plotly colorscale names
-- **`figure_kwargs`** (dict, optional): Override visual parameters (see below)
-
-**Output Options:**
-- **`output_html`** (str/Path, optional): Path to save HTML
-- **`auto_open`** (bool, default=False): Open HTML in browser
-- **`return_figure`** (bool, default=True): Return Plotly figure object
-
-## Visual Customization
-
-Override defaults via `figure_kwargs`:
+### Two-unit comparison with delta
 
 ```python
-fig = plot_hierarchical_heatmap(
-    evolution_matrix=data,
-    classification_df=taxonomy,
-    title="Custom Styled Heatmap",
-    figure_kwargs={
-        # Cell sizing (square by default)
-        'cell_height_px': 20,          # Cell height in pixels
-        'cell_width_px': 20,           # Cell width (omit for square)
-        'trace_gap_px': 8,             # Gap between macro groups
-        
-        # Auto-sizing
-        'auto_height': True,           # Auto-calculate height
-        'auto_width': True,            # Auto-calculate width
-        'min_height_px': 600,
-        'max_height_px': 30000,
-        'min_width_px': 900,
-        'max_width_px': 30000,
-        
-        # Fonts
-        'title_font_size': 28,
-        'x_tickfont_size': 12,         # Year labels
-        'y_tickfont_size': 11,         # Meso labels
-        
-        # Colorbar
-        'colorbar_thickness': 15,
-        'label_gap_px': 50,            # Macro label spacing
-        
-        # Margins
-        'margin': {'l': 100, 'r': 250, 't': 140, 'b': 40},
-        
-        # Data range
-        'zmin': 0.0,
-        'zmax': 1.0,
-    }
+from hgh import MultipleCSVEvolutionWorkbook
+from hgh.main import build_comparison_heatmap
+
+mewb = MultipleCSVEvolutionWorkbook("multi_long.csv")
+
+build_comparison_heatmap(
+    left_source=mewb.get("Unit A"),
+    right_source=mewb.get("Unit B"),
+    taxonomy="taxonomy.csv",
+    measure="impact",
+    normalization="coverage",
+    show_delta=True,
+    export={"html": "delta.html", "png": True, "paper": "double-column", "dpi": 300},
+    show=False,
 )
 ```
 
-### Default Configuration
+### Direct workbook mode (no CSV intermediate)
 
 ```python
-DEFAULT_FIGURE_CONFIG = {
-    'auto_height': True,
-    'auto_width': True,
-    'cell_height_px': 16,
-    'cell_width_px': 16,
-    'trace_gap_px': 6,
-    'min_height_px': 500,
-    'min_width_px': 800,
-    'label_mode': 'center',
-    'y_ticklabel_standoff': 6,
-    'title_font_size': 24,
-    'x_tickfont_size': 11,
-    'y_tickfont_size': 10,
-    'colorbar_thickness': 12,
-    'label_gap_px': 42,
-    'margin': {'l': 90, 'r': 235, 't': 130, 'b': 35},
+from hgh import EvolutionWorkbook
+from hgh.main import build_multi_hgh
+
+build_multi_hgh(
+    source=[
+        (EvolutionWorkbook("unit_a.xlsx"), "Unit A"),
+        (EvolutionWorkbook("unit_b.xlsx"), "Unit B"),
+    ],
+    taxonomy="taxonomy.csv",
+    kinds=["production", "impact"],
+    normalization="hill",
+    hill_q=1.0,
+    export={"html": "output.html"},
+)
+```
+
+## Data sources
+
+### EvolutionWorkbook
+
+Reads an Excel file with period sheets (`YYYY` for production, `YYYY_c` for impact).
+Each sheet must have columns `topic`, `count`, `percent`.
+
+```python
+from hgh import EvolutionWorkbook
+
+wb = EvolutionWorkbook("workbook.xlsx")
+print(wb.periods("impact"))   # ['2010', '2011', ...]
+```
+
+Export to long-format CSV:
+
+```python
+wb.to_long_csv("output.csv", focal_unit="My Unit", fill_empty_years=True)
+```
+
+### CSVEvolutionWorkbook
+
+Reads the long-format CSV produced by `to_long_csv()`.
+Columns: `focal_unit` (optional), `year`, `event_type`, `topic`, `count`, `percent`.
+
+```python
+from hgh import CSVEvolutionWorkbook
+
+wb = CSVEvolutionWorkbook("long.csv")
+```
+
+### MultipleCSVEvolutionWorkbook
+
+Loads a multi-unit long-format CSV once and exposes per-unit workbook views.
+
+```python
+from hgh import MultipleCSVEvolutionWorkbook
+
+mewb = MultipleCSVEvolutionWorkbook("multi_long.csv")
+print(mewb.focal_units())       # ['Unit A', 'Unit B']
+
+wb_a = mewb.get("Unit A")      # CSVEvolutionWorkbook
+```
+
+## Normalization modes
+
+| Mode | Description |
+|---|---|
+| `coverage` | Active micro-topics / possible micro-topics under each meso |
+| `hill` | Normalized Hill diversity number (order `hill_q`); q=1 equals Shannon |
+| `max_row` | Each meso divided by its maximum across all periods |
+| `period_max` | Each period divided by its maximum across all meso topics |
+| `impacted_max_row` | Active micro-topics per period / max active in span |
+
+`coverage` and `hill` require a taxonomy with at least three levels and
+`target_level != leaf_level_in_data`.
+
+## Taxonomy format
+
+A CSV with one column per hierarchy level. The default level names are
+`macro`, `meso`, `micro` - each row defines one leaf topic path.
+
+```
+macro,meso,micro
+1 Clinical Sciences,1.1 Cardiology,1.1.4 Heart failure biomarkers
+1 Clinical Sciences,1.1 Cardiology,1.1.7 Cardiac imaging
+1 Clinical Sciences,1.2 Neurology,1.2.1 Stroke rehabilitation
+```
+
+## Export
+
+All `build_*` functions accept an `export` dict:
+
+```python
+export={
+    "html":         "figure.html",   # interactive
+    "pdf":          True,            # same stem as html
+    "png":          True,
+    "svg":          "/path/to/fig.svg",
+    "paper":        "a4-landscape",  # size preset
+    "dpi":          300,
+    "matrices_dir": "matrices/",     # export evolution matrices as CSV
 }
 ```
 
-## Advanced Examples
+Paper presets: `single-column`, `double-column`, `a4`, `a4-landscape`,
+`a3`, `a3-landscape`, `letter`, `letter-landscape`.
 
-### Filter Specific Macro Topics
+Static formats require `pip install hgh[export]`.
 
-```python
-fig = plot_hierarchical_heatmap(
-    evolution_matrix=data,
-    classification_df=taxonomy,
-    title="Selected Research Areas",
-    macro_filter=[
-        "1 Clinical & Life Sciences",
-        "4 Engineering & Computer Science",
-        "6 Social Sciences"
-    ]
-)
+## CLI
+
+```bash
+# Single workbook heatmap
+hgh heneh --excel-path workbook.xlsx --taxonomy taxonomy.csv \
+          --measure impact --normalization coverage --out-html output.html
+
+# Side-by-side comparison
+hgh heneh-compare --sources a.xlsx b.xlsx --labels "Unit A" "Unit B" \
+                  --taxonomy taxonomy.csv --out-html comparison.html
 ```
 
-### Compact Visualization (More Data, Less Space)
+## Use in notebooks and applications
+
+### Jupyter
 
 ```python
-fig = plot_hierarchical_heatmap(
-    evolution_matrix=data,
-    classification_df=taxonomy,
-    title="Compact View",
-    figure_kwargs={
-        'cell_height_px': 12,
-        'cell_width_px': 12,
-        'trace_gap_px': 4,
-        'y_tickfont_size': 8,
-        'x_tickfont_size': 9,
-        'colorbar_thickness': 10,
-        'margin': {'l': 80, 'r': 220, 't': 120, 'b': 30},
-    }
+from hgh import MultipleCSVEvolutionWorkbook
+from hgh.main import build_comparison_heatmap
+
+mewb = MultipleCSVEvolutionWorkbook("multi_long.csv")
+
+fig = build_comparison_heatmap(
+    left_source=mewb.get("Unit A"),
+    right_source=mewb.get("Unit B"),
+    taxonomy="taxonomy.csv",
+    measure="impact",
+    show_delta=True,
+    show=False,
 )
+fig.show()
 ```
 
-### Large Detailed Visualization
-
-```python
-fig = plot_hierarchical_heatmap(
-    evolution_matrix=data,
-    classification_df=taxonomy,
-    title="Detailed Analysis",
-    figure_kwargs={
-        'cell_height_px': 24,
-        'cell_width_px': 24,
-        'trace_gap_px': 10,
-        'title_font_size': 32,
-        'y_tickfont_size': 12,
-        'x_tickfont_size': 14,
-    }
-)
-```
-
-### Custom Color Schemes
-
-```python
-fig = plot_hierarchical_heatmap(
-    evolution_matrix=data,
-    classification_df=taxonomy,
-    title="Custom Colors",
-    colorscales=[
-        'Viridis', 'Plasma', 'Inferno', 'Magma',
-        'Cividis', 'Turbo', 'Hot', 'Cool'
-    ]
-)
-```
-
-## Integration Examples
-
-### Dash Application
+### Dash
 
 ```python
 import dash
 from dash import dcc, html, Input, Output
-from hierarchical_heatmap import get_figure_for_dash
+from hgh import EvolutionWorkbook
+from hgh.io.hierarchy import HierarchyIndex
+from hgh.viz.figure import plot_hierarchical_heatmap
+
+wb = EvolutionWorkbook("workbook.xlsx")
+hierarchy = HierarchyIndex.from_csv("taxonomy.csv")
 
 app = dash.Dash(__name__)
-
 app.layout = html.Div([
-    html.H1("Interactive Hierarchical Heatmap"),
-    dcc.Graph(id='heatmap')
+    dcc.Dropdown(
+        id="normalization",
+        options=["coverage", "hill", "max_row"],
+        value="coverage",
+    ),
+    dcc.Graph(id="heatmap"),
 ])
 
-@app.callback(
-    Output('heatmap', 'figure'),
-    Input('some-filter', 'value')
-)
-def update_heatmap(filter_value):
-    # Load or filter your data
-    evolution_matrix, classification_df = load_data()
-    
-    return get_figure_for_dash(
-        evolution_matrix=evolution_matrix,
-        classification_df=classification_df,
-        title=f"Filtered View: {filter_value}",
-        macro_filter=filter_value
+@app.callback(Output("heatmap", "figure"), Input("normalization", "value"))
+def update(normalization):
+    import pandas as pd
+    mat = wb.evolution_matrix(
+        hierarchy=hierarchy,
+        leaf_level_in_data="micro",
+        target_level="meso",
+        kind="impact",
+        normalization_mode=normalization,
+    )
+    return plot_hierarchical_heatmap(
+        evolution_matrix=mat,
+        classification_df=pd.read_csv("taxonomy.csv"),
+        title=f"Impact evolution ({normalization})",
+        return_figure=True,
     )
 
-if __name__ == '__main__':
-    app.run_server(debug=True)
+if __name__ == "__main__":
+    app.run(debug=True)
 ```
 
-### Streamlit Application
+### Streamlit
 
 ```python
 import streamlit as st
-from hierarchical_heatmap import plot_hierarchical_heatmap
+import pandas as pd
+from hgh import EvolutionWorkbook
+from hgh.io.hierarchy import HierarchyIndex
+from hgh.viz.figure import plot_hierarchical_heatmap
 
-st.title("Hierarchical Heatmap Viewer")
+@st.cache_resource
+def load_data():
+    wb = EvolutionWorkbook("workbook.xlsx")
+    hierarchy = HierarchyIndex.from_csv("taxonomy.csv")
+    taxonomy = pd.read_csv("taxonomy.csv")
+    return wb, hierarchy, taxonomy
 
-# Load data
-evolution_matrix, classification_df = load_data()
+wb, hierarchy, taxonomy = load_data()
 
-# Filters
-macro_options = classification_df['macro'].unique().tolist()
-selected_macros = st.multiselect("Select Macro Topics", macro_options)
+normalization = st.selectbox("Normalization", ["coverage", "hill", "max_row"])
+kind = st.radio("Measure", ["impact", "production"], horizontal=True)
 
-# Generate
-if st.button("Generate Heatmap"):
-    fig = plot_hierarchical_heatmap(
-        evolution_matrix=evolution_matrix,
-        classification_df=classification_df,
-        title="Research Evolution",
-        macro_filter=selected_macros if selected_macros else None,
-        return_figure=True
-    )
-    st.plotly_chart(fig, use_container_width=True)
-```
-
-### Jupyter Notebook
-
-```python
-from hierarchical_heatmap import plot_hierarchical_heatmap
-
-# Create and display inline
-fig = plot_hierarchical_heatmap(
-    evolution_matrix=data,
-    classification_df=taxonomy,
-    title="Interactive Analysis",
-    return_figure=True
+mat = wb.evolution_matrix(
+    hierarchy=hierarchy,
+    leaf_level_in_data="micro",
+    target_level="meso",
+    kind=kind,
+    normalization_mode=normalization,
 )
 
-fig.show()  # Displays inline in Jupyter
+fig = plot_hierarchical_heatmap(
+    evolution_matrix=mat,
+    classification_df=taxonomy,
+    title=f"{kind.title()} evolution ({normalization})",
+    return_figure=True,
+)
+st.plotly_chart(fig, use_container_width=True)
 ```
 
-## Data Format Requirements
+## API reference
 
-### Evolution Matrix Format
+### High-level functions (`hgh.main`)
 
-The evolution matrix must be a pandas DataFrame:
+| Function | Description |
+|---|---|
+| `build_multi_hgh` | N-unit side-by-side HGHM from CSV or workbook list |
+| `build_comparison_heatmap` | Two-unit comparison with optional delta panel |
+| `build_grid_heatmap` | Single Excel workbook heatmap |
+| `run_temporal_analysis` | Pivot years, adoption waves, trend detection |
+| `run_persistence_analysis` | Core/emerging/declining/sporadic classification |
+| `run_delta_analysis` | Cell-level delta and dominance between two matrices |
 
-- **Index**: Meso topic names (strings)
-- **Columns**: Year labels (strings or integers)
-- **Values**: Normalized scores in [0, 1] range
+### Workbooks
 
-```python
-# Example structure
-#                     2015   2016   2017   2018   ...
-# 1.1 Cardiology      0.45   0.52   0.61   0.68   ...
-# 1.2 Neurology       0.32   0.38   0.41   0.47   ...
-# 2.1 Quantum Physics 0.71   0.75   0.79   0.82   ...
-```
+| Class | Source |
+|---|---|
+| `EvolutionWorkbook` | Excel file (`.xlsx`) |
+| `CSVEvolutionWorkbook` | Long-format CSV |
+| `MultipleCSVEvolutionWorkbook` | Multi-unit long-format CSV |
 
-### Classification Format
+### Analytics
 
-The classification DataFrame must have at least two columns:
-
-- **macro_level column**: Macro (top-level) category names
-- **meso_level column**: Meso (mid-level) category names
-
-```python
-# Example structure
-#   macro                           meso
-# 0 1 Clinical & Life Sciences      1.1 Cardiology
-# 1 1 Clinical & Life Sciences      1.2 Neurology
-# 2 2 Physical Sciences              2.1 Quantum Physics
-# 3 2 Physical Sciences              2.2 Astrophysics
-```
-
-**Important Notes:**
-- Each meso topic should map to exactly one macro topic
-- Topics will be naturally sorted (handles numeric prefixes like "1.1", "10.2")
-- Empty or NaN values are automatically filtered out
-
-## Tips & Best Practices
-
-### 1. Square Cells
-For square cells (recommended), either:
-- Set both `cell_height_px` and `cell_width_px` to the same value, OR
-- Only set `cell_height_px` (width will match automatically)
-
-### 2. Performance
-- For large datasets (50+ macros, 100+ mesos), consider:
-  - Using `filter_zero_rows=True`
-  - Setting `hide_empty_macros=True`
-  - Filtering data before passing to the function
-
-### 3. Visual Balance
-- **Compact** (10-20 years, 50-100 mesos): `cell_height_px=12-16`
-- **Standard** (10-20 years, 20-50 mesos): `cell_height_px=16-20`
-- **Detailed** (5-10 years, 10-30 mesos): `cell_height_px=20-24`
-
-### 4. Margins
-If labels are cut off:
-- Increase `margin['r']` for macro labels on the right
-- Increase `margin['l']` for meso labels on the left
-- Increase `margin['t']` for title and year labels
-
-### 5. Color Accessibility
-For accessibility, consider:
-- `'Blues'`, `'Greens'`, `'Purples'` (colorblind-friendly)
-- Avoid `'Reds'` and `'Greens'` together
-- Test with grayscale preview
-
-## Troubleshooting
-
-### Issue: Labels are cut off
-**Solution**: Increase the relevant margin:
-```python
-figure_kwargs={'margin': {'l': 120, 'r': 280, 't': 150}}
-```
-
-### Issue: Cells are not square
-**Solution**: Ensure equal cell dimensions:
-```python
-figure_kwargs={'cell_height_px': 18, 'cell_width_px': 18}
-```
-
-### Issue: "No macros selected after filtering"
-**Solution**: Check your `macro_filter` list matches exactly the macro names in your classification_df
-
-### Issue: "Column 'macro' not found"
-**Solution**: Specify your column names explicitly:
-```python
-plot_hierarchical_heatmap(..., macro_level='your_macro_col', meso_level='your_meso_col')
-```
-
-### Issue: Figure is too tall/wide
-**Solution**: Set size limits:
-```python
-figure_kwargs={'max_height_px': 8000, 'max_width_px': 3000}
-```
-
-## API Reference
-
-### Main Functions
-
-- `plot_hierarchical_heatmap()` - Main visualization function
-- `get_figure_for_dash()` - Convenience wrapper for Dash apps
-- `create_example_data()` - Generate sample data for testing
-
-### Classes (Internal)
-
-- `HierarchyMapper` - Maps meso->macro relationships
-- `StackedHeatmapBuilder` - Constructs the Plotly figure
+| Class | Description |
+|---|---|
+| `TemporalDynamicsAnalyzer` | Pivot years, waves, growth rates |
+| `PersistenceAnalyzer` | Topic persistence profiles and bands |
+| `DeltaAnalyzer` | Delta matrix and dominance analysis |
 
 ## License
 
-This is free and unencumbered software released into the public domain.
-
-## Contributing
-
-This is a standalone package. Feel free to modify for your needs.
-
-## Credits
-
-Built with:
-- [Plotly](https://plotly.com/) - Interactive visualizations
-- [Pandas](https://pandas.pydata.org/) - Data manipulation
-- [NumPy](https://numpy.org/) - Numerical operations
+MIT
