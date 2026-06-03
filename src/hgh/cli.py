@@ -5,7 +5,8 @@ Entry point registered in pyproject.toml:
 
 Commands
 --------
-  hgh heatmap          -- build a hierarchical heatmap from a workbook + taxonomy
+  hgh heneh            -- build a single HGH from a workbook + taxonomy
+  hgh heneh-compare    -- compare N HGHs side-by-side
   hgh analytics ...    -- temporal / persistence / delta analysis
   hgh wos merge        -- merge WoS split files
   hgh wos label        -- label merged file with taxonomy topics
@@ -31,7 +32,7 @@ app.add_typer(analytics_app, name="analytics")
 app.add_typer(wos_app, name="wos")
 
 
-@app.command("heneh", help="Build a Hierarchical Ego-Network Evolution Heatmap from a workbook and taxonomy.")
+@app.command("heneh")
 def heatmap(
     excel: Path = typer.Option(..., help="Path to the evolution workbook (.xlsx)"),
     taxonomy: Path = typer.Option(..., help="Path to the taxonomy CSV"),
@@ -115,7 +116,7 @@ def heatmap(
             typer.echo(f"  saved [{kind}]: {out}")
 
 
-@app.command("heneh-compare", help="Compare N evolution heatmaps side-by-side.")
+@app.command("heneh-compare")
 def heatmap_compare(
     source: List[str] = typer.Option(..., "--source", "-s",
                                      help="Workbook .xlsx path (repeat for each corpus)"),
