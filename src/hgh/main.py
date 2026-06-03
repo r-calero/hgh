@@ -2,7 +2,7 @@
 High-level pipeline and analysis interfaces for the hgh package.
 
 Importable as a library:
-  from hgh.main import build_grid_heatmap, run_temporal_analysis
+  from hgh.main import build_hgh, build_hgh_multiple, build_hgh_comparison
 
 CLI entry point: hgh.cli (Typer-based).
 """
@@ -10,7 +10,7 @@ CLI entry point: hgh.cli (Typer-based).
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Dict, List, Optional, Sequence, Tuple, Union
+from typing import Dict, List, Optional, Sequence, Union
 
 import pandas as pd
 import plotly.graph_objects as go
@@ -18,11 +18,10 @@ import plotly.graph_objects as go
 from hgh.io.workbook import EvolutionWorkbook, Kind
 from hgh.io.hierarchy import HierarchyIndex
 from hgh.io.csv_workbook import CSVEvolutionWorkbook, MultipleCSVEvolutionWorkbook
+from hgh.io.export import export_figure, export_matrices
 from hgh.viz.figure import plot_hierarchical_heatmap, plot_hierarchical_heatmap_comparison
 
-# ---------------------------------------------------------------------------
-# Internal helpers
-# ---------------------------------------------------------------------------
+
 
 def _trim_periods(
     mat: pd.DataFrame,
@@ -48,137 +47,13 @@ def _load_workbook(source: Union[str, Path, EvolutionWorkbook]) -> EvolutionWork
     return source
 
 
-# ---------------------------------------------------------------------------
-# Export helpers
-# ---------------------------------------------------------------------------
-
-# Physical paper sizes in inches: (width, height).
-# height=None means auto-compute from the figure's aspect ratio.
-_PAPER_SIZES_IN: Dict[str, Tuple[float, Optional[float]]] = {
-    "single-column":    (3.50,  None),
-    "double-column":    (7.00,  None),
-    "a4":               (8.27,  11.69),
-    "a4-landscape":     (11.69, 8.27),
-    "a3":               (11.69, 16.54),
-    "a3-landscape":     (16.54, 11.69),
-    "letter":           (8.50,  11.00),
-    "letter-landscape": (11.00, 8.50),
-}
-
-_STATIC_FORMATS = {"pdf", "svg", "png", "tiff", "eps", "webp"}
-
-
-def _export_matrices(
-    matrices: List[pd.DataFrame],
-    labels: List[str],
-    export: Optional[dict],
-) -> None:
-    """Write each matrix to CSV inside export['matrices_dir'] when set."""
-    d = (export or {}).get("matrices_dir")
-    if d is None:
-        return
-    out_dir = Path(d)
-    out_dir.mkdir(parents=True, exist_ok=True)
-    for mat, lbl in zip(matrices, labels):
-        slug = lbl.lower().replace(" ", "_").replace("/", "_").replace("-", "_")
-        slug = "_".join(p for p in slug.split("_") if p)
-        mat.to_csv(out_dir / f"{slug}.csv")
-
-
-def _export_figure(
-    fig: go.Figure,
-    export: Optional[dict],
+def build_hgh(
     *,
-    html_path: Optional[Path],
-    auto_open: bool,
-    show: bool,
-) -> None:
-    """
-    Handle all output for a single figure.
-
-    Parameters
-    ----------
-    fig:
-        The Plotly figure to export.
-    export:
-        Export config dict (see build_* docstrings).  May be None.
-    html_path:
-        Already-resolved HTML output path (None = no HTML).
-    auto_open:
-        Open the HTML in a browser after writing.
-    show:
-        Call fig.show() when no output path is configured.
-    """
-    cfg = export or {}
-
-    # Compute pixel dimensions for static formats.
-    # Precedence: explicit width/height > paper+dpi > auto from fig.layout.
-    dpi    = cfg.get("dpi", 150)
-    paper  = cfg.get("paper")
-    fw     = fig.layout.width  or 1200
-    fh     = fig.layout.height or 800
-
-    if paper is not None:
-        key = str(paper).lower()
-        if key not in _PAPER_SIZES_IN:
-            raise ValueError(
-                f"Unknown paper preset '{paper}'. "
-                f"Valid presets: {list(_PAPER_SIZES_IN)}"
-            )
-        w_in, h_in = _PAPER_SIZES_IN[key]
-        w_px = round(w_in * dpi)
-        h_px = round(h_in * dpi) if h_in is not None else round(w_px * fh / fw)
-    else:
-        w_px = cfg.get("width")  or fw
-        h_px = cfg.get("height") or fh
-
-    # Resolve a format entry: True -> same stem as html_path; Path/str -> that path.
-    def _resolve(val: object, ext: str) -> Optional[Path]:
-        if val is True:
-            if html_path is None:
-                raise ValueError(
-                    f"export['{ext}']=True requires export['html'] (or out_html) to be set."
-                )
-            return html_path.with_suffix(f".{ext}")
-        if val:
-            return Path(str(val))
-        return None
-
-    # HTML
-    if html_path is not None:
-        fig.write_html(str(html_path), auto_open=auto_open)
-
-    # Static formats
-    static_jobs = {
-        fmt: _resolve(cfg[fmt], fmt)
-        for fmt in _STATIC_FORMATS
-        if fmt in cfg and cfg[fmt]
-    }
-    if static_jobs:
-        try:
-            import kaleido  # noqa: F401
-        except ImportError:
-            raise ImportError(
-                "kaleido is required for static export (PDF/SVG/PNG/TIFF/EPS).\n"
-                "Install it with:  pip install kaleido"
-            )
-        for fmt, out_path in static_jobs.items():
-            if out_path is not None:
-                fig.write_image(str(out_path), width=w_px, height=h_px, scale=1)
-
-    # Interactive display (only when nothing was written to disk)
-    if html_path is None and not static_jobs and show:
-        fig.show()
-
-
-def build_grid_heatmap(
-    *,
-    excel_path: Union[str, Path],
-    classification_csv: Union[str, Path],
-    out_html: Optional[Union[str, Path]] = None,
-    export: Optional[dict] = None,
-    measure: str,
-    normalization: str,
+    source: Union[str, Path, EvolutionWorkbook],
+    taxonomy: Union[str, Path],
+    kind: Kind = "impact",
+    kinds: Optional[Sequence[Kind]] = None,
+    normalization: str = "coverage",
     title: Optional[str] = None,
     trace_level: str = "macro",
     row_level: str = "meso",
@@ -192,26 +67,28 @@ def build_grid_heatmap(
     figure_overrides: Optional[dict] = None,
     colorscales: Optional[Sequence[str]] = None,
     filter_zero_rows: bool = True,
+    out_html: Optional[Union[str, Path]] = None,
+    export: Optional[dict] = None,
     auto_open: bool = False,
     show: bool = True,
-) -> Dict[str, Union[go.Figure, Path]]:
+) -> Dict[str, go.Figure]:
     """
-    Full pipeline: load workbook and taxonomy, compute evolution matrix, visualize.
+    Single-workbook pipeline: load workbook and taxonomy, compute evolution matrix, visualize.
 
     Parameters
     ----------
-    excel_path:
-        Evolution workbook (.xlsx).  Sheets named YYYY (production) or YYYY_c (impact).
-    classification_csv:
+    source:
+        Evolution workbook (.xlsx) path or EvolutionWorkbook instance.
+    taxonomy:
         Taxonomy CSV with hierarchy columns (e.g., macro, meso, micro).
-    out_html:
-        Output HTML path.  When None (default), figures are shown via fig.show().
-        When measure='both', the measure name is appended to the file stem.
-    measure:
-        "production", "impact", or "both".
+    kind:
+        Event type to visualize: "production" or "impact".  Ignored when kinds is set.
+    kinds:
+        Multiple event types (e.g. ["production", "impact"]).
+        Produces one figure per kind; kind suffix is appended to out_html stem.
+        Overrides kind.
     normalization:
-        Normalization mode passed to EvolutionWorkbook.evolution_matrix().
-        Common values: "coverage", "max_row", "period_max", "hill".
+        Normalization mode.  Common values: "coverage", "max_row", "period_max", "hill".
     trace_level:
         Taxonomy column used as the top-level grouping (stacked trace labels).
     row_level:
@@ -223,55 +100,55 @@ def build_grid_heatmap(
     period_start, period_end:
         Inclusive string bounds to slice the matrix columns after computation.
     hill_q, hill_base:
-        Hill number parameters (used only when normalization='hill').
+        Hill number parameters (used only when normalization="hill").
     macro_filter:
         Subset of trace_level values to display (None = all, ontology order).
     figure_overrides:
         Dict merged into DEFAULT_FIGURE_CONFIG to customize visual appearance.
     colorscales:
         Plotly colorscale names, one per macro group (cycles if fewer than macros).
+    out_html:
+        Output HTML path.  When kinds has multiple entries, the kind name is
+        appended to the file stem.
+    export:
+        Export config dict.  Supports html, pdf, png, svg, paper, dpi, matrices_dir.
     auto_open:
-        Open the saved HTML in a browser immediately (only when out_html is set).
+        Open the saved HTML in a browser immediately.
     show:
-        Call fig.show() when out_html is None.
+        Call fig.show() when no output path is configured.
 
     Returns
     -------
-    Dict mapping kind string to go.Figure (when out_html is None)
-    or to Path (when out_html is provided).
-    Keys are "production", "impact", or both depending on measure.
+    Dict mapping kind string to go.Figure.
     """
-    measure = str(measure).strip().lower()
-    if measure not in {"production", "impact", "both"}:
-        raise ValueError("measure must be 'production', 'impact', or 'both'")
+    wb = _load_workbook(source)
+    hierarchy = HierarchyIndex.from_csv(str(taxonomy))
+    classification_df = pd.read_csv(str(taxonomy))
 
-    kinds: List[str] = ["production", "impact"] if measure == "both" else [measure]
+    active_kinds = kinds if kinds is not None else [kind]
+    matrices = []
+    kind_labels = []
+    results: Dict[str, go.Figure] = {}
 
-    hierarchy = HierarchyIndex.from_csv(str(Path(classification_csv)))
-    classification_df = pd.read_csv(str(Path(classification_csv)))
-    wb = EvolutionWorkbook(str(Path(excel_path)))
-
-    results: Dict[str, Union[go.Figure, Path]] = {}
-
-    for kind in kinds:
+    for k in active_kinds:
         mat = wb.evolution_matrix(
             hierarchy=hierarchy,
             leaf_level_in_data=leaf_level_in_data,
             target_level=row_level,
-            kind=kind,
+            kind=k,
             value_field=value_field,
             normalization_mode=normalization,
             hill_q=hill_q,
             hill_base=hill_base,
         )
-
         mat = _trim_periods(mat, period_start, period_end)
-        fig_title = title or f"{kind.title()} Evolution ({normalization})"
+        matrices.append(mat)
+        kind_labels.append(k)
 
         fig = plot_hierarchical_heatmap(
             evolution_matrix=mat,
             classification_df=classification_df,
-            title=fig_title,
+            title=title or f"{k.title()} Evolution ({normalization})",
             macro_level=trace_level,
             meso_level=row_level,
             macro_filter=list(macro_filter) if macro_filter else None,
@@ -282,23 +159,23 @@ def build_grid_heatmap(
             return_figure=True,
         )
 
-        # Resolve HTML path (append kind suffix when measure='both')
-        html_p: Optional[Path] = None
+        html_p = None
         if out_html is not None:
             html_p = Path(out_html)
-            if measure == "both":
-                html_p = html_p.with_name(f"{html_p.stem}_{kind}{html_p.suffix}")
+            if len(active_kinds) > 1:
+                html_p = html_p.with_name(f"{html_p.stem}_{k}{html_p.suffix}")
 
-        # Merge export dict: explicit 'html' key wins over out_html
         exp = dict(export or {})
         if html_p is not None and "html" not in exp:
             exp["html"] = html_p
 
-        _export_figure(fig, exp, html_path=exp.get("html") and Path(str(exp["html"])),
+        export_figure(fig, exp,
+                       html_path=Path(str(exp["html"])) if "html" in exp else None,
                        auto_open=auto_open, show=show)
 
-        results[kind] = html_p if html_p is not None else fig
+        results[k] = fig
 
+    export_matrices(matrices, kind_labels, export)
     return results
 
 
@@ -688,7 +565,7 @@ def run_compare_analysis(
     return result
 
 
-def build_comparison_heatmap(
+def build_hgh_comparison(
     *,
     source: Union[str, Path, EvolutionWorkbook, None] = None,
     left_source: Union[str, Path, EvolutionWorkbook, None] = None,
@@ -723,44 +600,36 @@ def build_comparison_heatmap(
     show: bool = True,
 ) -> Optional[go.Figure]:
     """
-    Side-by-side HGHM comparison with optional delta panel.
+    Side-by-side HGH comparison with optional delta panel.
 
-    Two modes:
-
-    **Same-source mode** (original): pass ``source`` + ``left_measure`` /
-    ``right_measure``.  Compares two event types (e.g. production vs impact)
-    from the same workbook.
-
-    **Dual-source mode** (cross-institution): pass ``left_source`` +
-    ``right_source`` + ``measure``.  Compares the same event type across two
-    different workbooks (e.g. C3 impact vs Michigan impact).
+    Same-source mode: pass source + left_measure / right_measure to compare
+    two event types from one workbook.
+    Dual-source mode: pass left_source + right_source + measure to compare
+    the same event type across two workbooks.
 
     Parameters
     ----------
     source:
-        Single workbook (path or instance) used in same-source mode.
+        Single workbook for same-source mode (path or instance).
     left_source, right_source:
-        Two separate workbooks for dual-source mode.  Both must be provided
-        together; ``source`` must be None when these are used.
+        Two workbooks for dual-source mode.
     taxonomy:
         Taxonomy CSV with hierarchy columns.
     measure:
-        Event type to extract in dual-source mode ("production" or "impact").
+        Event type for dual-source mode ("production" or "impact").
     left_measure, right_measure:
         Event types for same-source mode (defaults: production / impact).
     left_label, right_label:
         Panel header labels.  Auto-generated when omitted.
     show_delta:
-        Append a Delta = left - right panel.  Uses a diverging RdBu colorscale
-        (range -1..1).  The HGHM colorbar moves into the wider gap before the
-        delta column; the delta colorbar appears at the right.
+        Append a delta panel (left - right) with a diverging colorscale.
     delta_label:
         Header for the delta panel.  Defaults to "Delta (<left> - <right>)".
     delta_gap_px:
-        Gap in pixels between the HGHM panels and the delta panel.
+        Gap in pixels before the delta panel.
     align_periods:
         Trim both matrices to their shared periods (default True).
-    (remaining parameters identical to build_grid_heatmap)
+    (remaining parameters identical to build_hgh)
     """
     dual = left_source is not None or right_source is not None
     if dual:
@@ -836,21 +705,21 @@ def build_comparison_heatmap(
         return_figure=True,
     )
 
-    _export_matrices(matrices, labels, export)
+    export_matrices(matrices, labels, export)
 
     if fig is not None:
         html_p = Path(out_html) if out_html is not None else None
         exp = dict(export or {})
         if html_p is not None and "html" not in exp:
             exp["html"] = html_p
-        _export_figure(fig, exp,
+        export_figure(fig, exp,
                        html_path=Path(str(exp["html"])) if "html" in exp else None,
                        auto_open=auto_open, show=show)
 
     return fig
 
 
-def build_multi_hgh(
+def build_hgh_multiple(
     *,
     source: Union[str, Path, MultipleCSVEvolutionWorkbook],
     taxonomy: Union[str, Path],
@@ -885,7 +754,7 @@ def build_multi_hgh(
     Panels are automatically aligned to the intersection of their temporal
     ranges when align_periods=True (default).
 
-    For two-unit comparisons with a delta panel use build_comparison_heatmap
+    For two-unit comparisons with a delta panel use build_hgh_comparison
     with left_source / right_source instead.
 
     Parameters
@@ -908,7 +777,7 @@ def build_multi_hgh(
         Panels are ordered as unit-major, kind-minor.  Overrides kind.
     align_periods:
         Trim all matrices to the intersection of their column sets (default True).
-    (remaining parameters identical to build_grid_heatmap)
+    (remaining parameters identical to build_hgh)
     """
     hierarchy = HierarchyIndex.from_csv(str(taxonomy))
     classification_df = pd.read_csv(str(taxonomy))
@@ -975,14 +844,14 @@ def build_multi_hgh(
         return_figure=True,
     )
 
-    _export_matrices(matrices, labels, export)
+    export_matrices(matrices, labels, export)
 
     if fig is not None:
         html_p = Path(out_html) if out_html is not None else None
         exp = dict(export or {})
         if html_p is not None and "html" not in exp:
             exp["html"] = html_p
-        _export_figure(fig, exp,
+        export_figure(fig, exp,
                        html_path=Path(str(exp["html"])) if "html" in exp else None,
                        auto_open=auto_open, show=show)
 

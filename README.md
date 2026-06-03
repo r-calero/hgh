@@ -21,9 +21,9 @@ pip install hgh[export]
 ### Single workbook (Excel)
 
 ```python
-from hgh.main import build_grid_heatmap
+from hgh.main import build_hgh
 
-build_grid_heatmap(
+build_hgh(
     excel_path="workbook.xlsx",
     classification_csv="taxonomy.csv",
     measure="impact",
@@ -35,9 +35,9 @@ build_grid_heatmap(
 ### Multi-unit comparison from CSV
 
 ```python
-from hgh.main import build_multi_hgh
+from hgh.main import build_hgh_multiple
 
-build_multi_hgh(
+build_hgh_multiple(
     source="multi_long.csv",
     taxonomy="taxonomy.csv",
     focal_units=["Unit A", "Unit B"],
@@ -52,11 +52,11 @@ build_multi_hgh(
 
 ```python
 from hgh import MultipleCSVEvolutionWorkbook
-from hgh.main import build_comparison_heatmap
+from hgh.main import build_hgh_comparison
 
 mewb = MultipleCSVEvolutionWorkbook("multi_long.csv")
 
-build_comparison_heatmap(
+build_hgh_comparison(
     left_source=mewb.get("Unit A"),
     right_source=mewb.get("Unit B"),
     taxonomy="taxonomy.csv",
@@ -72,9 +72,9 @@ build_comparison_heatmap(
 
 ```python
 from hgh import EvolutionWorkbook
-from hgh.main import build_multi_hgh
+from hgh.main import build_hgh_multiple
 
-build_multi_hgh(
+build_hgh_multiple(
     source=[
         (EvolutionWorkbook("unit_a.xlsx"), "Unit A"),
         (EvolutionWorkbook("unit_b.xlsx"), "Unit B"),
@@ -195,11 +195,11 @@ hgh heneh-compare --sources a.xlsx b.xlsx --labels "Unit A" "Unit B" \
 
 ```python
 from hgh import MultipleCSVEvolutionWorkbook
-from hgh.main import build_comparison_heatmap
+from hgh.main import build_hgh_comparison
 
 mewb = MultipleCSVEvolutionWorkbook("multi_long.csv")
 
-fig = build_comparison_heatmap(
+fig = build_hgh_comparison(
     left_source=mewb.get("Unit A"),
     right_source=mewb.get("Unit B"),
     taxonomy="taxonomy.csv",
@@ -297,9 +297,9 @@ st.plotly_chart(fig, use_container_width=True)
 
 | Function | Description |
 |---|---|
-| `build_multi_hgh` | N-unit side-by-side HGHM from CSV or workbook list |
-| `build_comparison_heatmap` | Two-unit comparison with optional delta panel |
-| `build_grid_heatmap` | Single Excel workbook heatmap |
+| `build_hgh_multiple` | N-unit side-by-side HGHM from CSV or workbook list |
+| `build_hgh_comparison` | Two-unit comparison with optional delta panel |
+| `build_hgh` | Single Excel workbook heatmap |
 | `run_temporal_analysis` | Pivot years, adoption waves, trend detection |
 | `run_persistence_analysis` | Core/emerging/declining/sporadic classification |
 | `run_delta_analysis` | Cell-level delta and dominance between two matrices |

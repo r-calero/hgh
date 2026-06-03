@@ -14,10 +14,12 @@ from hgh.analytics.temporal import TemporalDynamicsAnalyzer
 from hgh.analytics.persistence import PersistenceAnalyzer
 from hgh.analytics.delta import DeltaAnalyzer
 
+from hgh.io.export import export_figure, export_matrices
+
 from hgh.main import (
-    build_grid_heatmap,
-    build_comparison_heatmap,
-    build_multi_hgh,
+    build_hgh,
+    build_hgh_comparison,
+    build_hgh_multiple,
     run_temporal_analysis,
     run_persistence_analysis,
     run_delta_analysis,
@@ -33,12 +35,14 @@ __all__ = [
     "plot_hierarchical_heatmap",
     "plot_hierarchical_heatmap_comparison",
     "get_figure_for_dash",
+    "export_figure",
+    "export_matrices",
     "TemporalDynamicsAnalyzer",
     "PersistenceAnalyzer",
     "DeltaAnalyzer",
-    "build_grid_heatmap",
-    "build_comparison_heatmap",
-    "build_multi_hgh",
+    "build_hgh",
+    "build_hgh_comparison",
+    "build_hgh_multiple",
     "run_temporal_analysis",
     "run_persistence_analysis",
     "run_delta_analysis",
