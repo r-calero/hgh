@@ -636,10 +636,10 @@ class ComparisonHeatmapFigure:
 
         # Total content width: wider gap before the delta column when present.
         if delta_col is not None:
-            n_hghm = delta_col
+            n_hgh = delta_col
             total_content_width = (
                 n_matrices * matrix_width
-                + max(0, n_hghm - 1) * self.comparison_gap_px
+                + max(0, n_hgh - 1) * self.comparison_gap_px
                 + self.delta_gap_px
             )
         else:
@@ -679,7 +679,7 @@ class ComparisonHeatmapFigure:
         if delta_col is not None:
             plot_area_px = max(fig_width - margin.get("l", 90) - margin.get("r", 235), 1)
             col_w_frac   = matrix_width / plot_area_px
-            hghm_gap_frac = self.comparison_gap_px / plot_area_px
+            hgh_gap_frac = self.comparison_gap_px / plot_area_px
             d_gap_frac    = self.delta_gap_px / plot_area_px
 
             col_lefts: List[float] = []
@@ -687,7 +687,7 @@ class ComparisonHeatmapFigure:
             for c in range(n_matrices):
                 col_lefts.append(cursor)
                 if c < n_matrices - 1:
-                    cursor += col_w_frac + (d_gap_frac if c == delta_col - 1 else hghm_gap_frac)
+                    cursor += col_w_frac + (d_gap_frac if c == delta_col - 1 else hgh_gap_frac)
 
             for r in range(1, n_macro_rows + 1):
                 for c_idx, c_left in enumerate(col_lefts):
@@ -805,10 +805,10 @@ class ComparisonHeatmapFigure:
             plot_area_px = max(fig_width - margin.get("l", 90) - margin.get("r", 235), 1)
 
             # Right edge of the last HGHM column (paper coords, row 1).
-            hghm_ax_num  = delta_col  # 1-based column index of the last HGHM col
-            hghm_ax_name = "xaxis" if hghm_ax_num == 1 else f"xaxis{hghm_ax_num}"
-            hghm_right   = float(getattr(fig.layout, hghm_ax_name).domain[1])
-            hghm_cb_x    = hghm_right + 4.0 / plot_area_px   # 4 px padding
+            hgh_ax_num  = delta_col  # 1-based column index of the last HGHM col
+            hgh_ax_name = "xaxis" if hgh_ax_num == 1 else f"xaxis{hgh_ax_num}"
+            hgh_right   = float(getattr(fig.layout, hgh_ax_name).domain[1])
+            hgh_cb_x    = hgh_right + 4.0 / plot_area_px   # 4 px padding
 
             for row_idx, row_data in enumerate(self._rows, start=1):
                 n_rows   = len(row_data.row_labels)
@@ -821,9 +821,9 @@ class ComparisonHeatmapFigure:
                 cb_len    = subplot_h * 0.99
 
                 # Reposition HGHM colorbar into the gap.
-                hghm_trace_idx = (row_idx - 1) * n_matrices + (delta_col - 1)
-                fig.data[hghm_trace_idx].update(colorbar=dict(
-                    x=hghm_cb_x,
+                hgh_trace_idx = (row_idx - 1) * n_matrices + (delta_col - 1)
+                fig.data[hgh_trace_idx].update(colorbar=dict(
+                    x=hgh_cb_x,
                     y=y_center, yanchor="middle", len=cb_len,
                     tickfont=dict(size=tick_fs), outlinewidth=0,
                 ))
@@ -848,7 +848,7 @@ class ComparisonHeatmapFigure:
                     orientation = label_orientation_mode
 
                 fig.add_annotation(
-                    x=hghm_cb_x, y=y_label,
+                    x=hgh_cb_x, y=y_label,
                     xref="paper", yref="paper",
                     text=row_data.macro, showarrow=False,
                     textangle=90 if orientation == "vertical" else 0,

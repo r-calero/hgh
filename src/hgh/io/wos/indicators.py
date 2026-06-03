@@ -13,7 +13,7 @@ import pandas as pd
 
 from rich.progress import track
 
-from hghm.io.wos.reader import parse_wos_file, parse_c1
+from hgh.io.wos.reader import parse_wos_file, parse_c1
 
 # Minimal country normalisation table (extend as needed)
 _COUNTRY_THESAURUS: dict[str, str] = {

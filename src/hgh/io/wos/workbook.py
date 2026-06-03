@@ -18,9 +18,9 @@ def indicators_to_workbook(
 ) -> Path:
     """
     Build an Excel workbook from ``df_stats_{year}.csv`` files produced by
-    :func:`hghm.io.wos.indicators.compute_indicators`.
+    :func:`hgh.io.wos.indicators.compute_indicators`.
 
-    The resulting ``.xlsx`` is directly loadable by :class:`hghm.io.workbook.EvolutionWorkbook`.
+    The resulting ``.xlsx`` is directly loadable by :class:`hgh.io.workbook.EvolutionWorkbook`.
 
     Sheet naming convention:
         ``YYYY``    -> production (one sheet per year from *production_stats_dir*)
