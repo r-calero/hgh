@@ -10,7 +10,7 @@ readme = "README.md"
 license = { file = "LICENSE" }
 requires-python = ">=3.10"
 authors = [
-    { name = "Romel Calero Ramos", email = "rcalero@gmail.com" },
+    { name = "Romel Calero Ramos", email = "romel.calero@c3.unam.mx" },
 ]
 keywords = ["bibliometrics", "heatmap", "visualization", "scientometrics", "plotly"]
 classifiers = [
@@ -40,7 +40,7 @@ export = ["kaleido"]
 all    = ["kaleido", "pytest", "dash"]
 
 [project.urls]
-Repository = "https://github.com/rcalero/hgh"
+Repository = "https://github.com/r-calero/hgh"
 
 [project.scripts]
 hgh = "hgh.cli:app"
