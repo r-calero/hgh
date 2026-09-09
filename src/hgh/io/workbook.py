@@ -22,6 +22,8 @@ NormMode = Literal[
     "coverage",          # N1: impacted/possible (requires depth>=3, target != leaf)
     "hill",              # N3: normalized Hill number (requires depth>=3, target != leaf)
     "impacted_max_row",  # N4: (#impacted in period) / (max #impacted in span) per term
+    "raw",               # N5: pass the aggregated value through unscaled (already-normalized indicators, e.g. CNCI)
+    "relative_log",      # N6: log(value / relative_baseline) / log(relative_log_base), NaN where no data
 ]
 
 
@@ -126,10 +128,20 @@ class EvolutionWorkbook:
         hill_q: float = 1.0,
         hill_base: str = "possible",
         drop_all_zero_rows: bool = False,
+        relative_baseline: float = 1.0,
+        relative_log_base: float = 2.0,
     ) -> pd.DataFrame:
         """
         Return a normalized matrix with shape (target_level_terms, periods),
-        values in [0, 1].
+        values in [0, 1] (except for "raw" and "relative_log", which are left
+        unclipped since they carry an already-normalized, unbounded indicator).
+
+        relative_baseline, relative_log_base only apply to
+        normalization_mode="relative_log": the matrix becomes
+        log(value / relative_baseline) / log(relative_log_base), with cells
+        equal to 0.0 (no data that period, from the reindex fill) turned into
+        NaN instead -- this assumes the source indicator can never
+        legitimately be exactly 0 (true for a ratio like CNCI).
 
         The ``hierarchy`` object must expose:
           - hierarchy.levels
@@ -199,7 +211,16 @@ class EvolutionWorkbook:
 
         mat = mat.reindex(index=all_target_terms, fill_value=0.0)
 
-        if normalization_mode == "max_row":
+        if normalization_mode == "raw":
+            out = mat.copy()
+
+        elif normalization_mode == "relative_log":
+            with np.errstate(divide="ignore", invalid="ignore"):
+                log_vals = np.log(mat.values / relative_baseline) / np.log(relative_log_base)
+            log_vals = np.where(mat.values > 0, log_vals, np.nan)
+            out = pd.DataFrame(log_vals, index=mat.index, columns=mat.columns)
+
+        elif normalization_mode == "max_row":
             out = self._norm_max_row(mat)
 
         elif normalization_mode == "max_observed_row":
@@ -260,6 +281,9 @@ class EvolutionWorkbook:
 
         if drop_all_zero_rows:
             out = out.loc[~(out.sum(axis=1) == 0.0)]
+
+        if normalization_mode in ("raw", "relative_log"):
+            return out
 
         return out.clip(0.0, 1.0)
 

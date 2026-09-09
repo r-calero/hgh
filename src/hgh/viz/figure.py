@@ -73,6 +73,8 @@ class _TraceSpec:
     rows: List[str]
     z: np.ndarray
     colorscale: str
+    label_color: Optional[str] = None
+    accent_color: Optional[str] = None
 
 
 @dataclass
@@ -225,6 +227,19 @@ class StackedHeatmapFigure:
         hide_row_labels: bool = False,
         hide_colorbar: bool = False,
         hide_macro_labels: bool = False,
+
+        # Shared colorbar tick overrides (used by relative/diverging value modes)
+        colorbar_title: str = "",
+        colorbar_tickvals: Optional[Sequence[float]] = None,
+        colorbar_ticktext: Optional[Sequence[str]] = None,
+
+        # Per-macro accent bar drawn left of the row labels (macro identity cue)
+        accent_width_px: int = 10,
+        accent_gap_px: int = 3,
+
+        # Extra horizontal offset added to the macro label when the shared
+        # colorbar carries long tick text (e.g. relative/diverging value mode)
+        macro_label_extra_shift_px: int = 0,
     ) -> None:
         if label_mode not in {"center", "top"}:
             raise ValueError("label_mode must be 'center' or 'top'")
@@ -278,6 +293,13 @@ class StackedHeatmapFigure:
         self.hide_colorbar = bool(hide_colorbar)
         self.hide_macro_labels = bool(hide_macro_labels)
 
+        self.colorbar_title = colorbar_title
+        self.colorbar_tickvals = list(colorbar_tickvals) if colorbar_tickvals is not None else None
+        self.colorbar_ticktext = list(colorbar_ticktext) if colorbar_ticktext is not None else None
+        self.accent_width_px = int(accent_width_px)
+        self.accent_gap_px = int(accent_gap_px)
+        self.macro_label_extra_shift_px = int(macro_label_extra_shift_px)
+
         self._traces: List[_TraceSpec] = []
         self._fig: Optional[go.Figure] = None
 
@@ -290,12 +312,24 @@ class StackedHeatmapFigure:
         colorscale: str,
         invert_display_order: bool = True,
         sort_rows_ascending: Optional[bool] = None,  # deprecated alias
+        label_color: Optional[str] = None,
+        accent_color: Optional[str] = None,
+        preserve_nan: bool = False,
     ) -> None:
         """
         Add one stacked heatmap block.
 
         ``invert_display_order=True`` reverses the row array so that Plotly
         (which renders y[0] at the bottom) shows the first element at the top.
+
+        ``label_color``/``accent_color`` tint the macro name annotation and
+        the accent bar drawn left of the row labels; used to keep the macro
+        identity visible when the cell colorscale itself is shared across
+        macros (e.g. a diverging value mode) instead of one scale per macro.
+
+        ``preserve_nan=True`` keeps NaN cells as gaps (not filled to zmin)
+        instead of the default 0.0 fill  -  used when 0 is a meaningful value
+        distinct from "no data".
         """
         if sort_rows_ascending is not None:
             # honour deprecated alias
@@ -311,14 +345,21 @@ class StackedHeatmapFigure:
         if z_arr.shape[1] != len(self.years):
             raise ValueError(f"z must have {len(self.years)} columns (one per x label)")
 
-        z_arr = np.nan_to_num(z_arr, nan=0.0, posinf=self.zmax, neginf=self.zmin)
-        z_arr = np.clip(z_arr, self.zmin, self.zmax)
+        if preserve_nan:
+            finite = np.isfinite(z_arr)
+            z_arr = np.where(finite, np.clip(z_arr, self.zmin, self.zmax), np.nan)
+        else:
+            z_arr = np.nan_to_num(z_arr, nan=0.0, posinf=self.zmax, neginf=self.zmin)
+            z_arr = np.clip(z_arr, self.zmin, self.zmax)
 
         if invert_display_order:
             rows = rows[::-1]
             z_arr = z_arr[::-1, :]
 
-        self._traces.append(_TraceSpec(name=name, rows=rows, z=z_arr, colorscale=colorscale))
+        self._traces.append(_TraceSpec(
+            name=name, rows=rows, z=z_arr, colorscale=colorscale,
+            label_color=label_color, accent_color=accent_color,
+        ))
         self._fig = None
 
     def build(self) -> go.Figure:
@@ -337,6 +378,16 @@ class StackedHeatmapFigure:
             row_heights=row_heights,
         )
 
+        base_colorbar = dict(
+            title=dict(text=self.colorbar_title), len=0.8,
+            thickness=self.colorbar_thickness,
+            x=self.colorbar_x,
+            outlinewidth=0,
+        )
+        if self.colorbar_tickvals is not None:
+            base_colorbar["tickvals"] = self.colorbar_tickvals
+            base_colorbar["ticktext"] = self.colorbar_ticktext
+
         for i, t in enumerate(self._traces, start=1):
             fig.add_trace(
                 go.Heatmap(
@@ -352,12 +403,7 @@ class StackedHeatmapFigure:
                     ),
                     name=t.name,
                     showscale=not self.hide_colorbar,
-                    colorbar=dict(
-                        title="", len=0.8,
-                        thickness=self.colorbar_thickness,
-                        x=self.colorbar_x,
-                        outlinewidth=0,
-                    ),
+                    colorbar=dict(base_colorbar),
                 ),
                 row=i, col=1,
             )
@@ -435,6 +481,16 @@ class StackedHeatmapFigure:
                 tickfont=dict(size=tick_fs),
             ))
 
+            if t.accent_color:
+                gap_frac = self.accent_gap_px / max(fig_width, 1)
+                bar_frac = self.accent_width_px / max(fig_width, 1)
+                fig.add_shape(
+                    type="rect", xref="paper", yref="paper",
+                    x0=-(gap_frac + bar_frac), x1=-gap_frac, y0=y0, y1=y1,
+                    fillcolor=t.accent_color, line_width=0,
+                    layer="above",
+                )
+
             if self.label_mode == "top":
                 y_label = y1 - min(0.02, subplot_h * 0.15)
                 yanchor = "top"
@@ -456,8 +512,8 @@ class StackedHeatmapFigure:
                 xanchor="left",
                 yanchor=yanchor,
                 align="center" if orientation == "vertical" else "left",
-                xshift=self.colorbar_thickness + self.label_gap_px,
-                font=dict(size=label_font_size),
+                xshift=self.colorbar_thickness + self.label_gap_px + self.macro_label_extra_shift_px,
+                font=dict(size=label_font_size, color=t.label_color) if t.label_color else dict(size=label_font_size),
             )
 
         self._fig = fig
@@ -499,7 +555,7 @@ class StackedHeatmapFigure:
     def _legend_entries(self) -> List[Tuple[str, str]]:
         """Return (macro_name, css_color) pairs for the HTML legend."""
         return [
-            (t.name, _sample_colorscale_color(t.colorscale))
+            (t.name, t.accent_color or _sample_colorscale_color(t.colorscale))
             for t in self._traces
         ]
 
@@ -714,7 +770,7 @@ class ComparisonHeatmapFigure:
                 z_arr = np.clip(z_arr, c_zmin, c_zmax)
 
                 # Colorbar visibility:
-                #   delta mode   -  HGHM cb on last HGHM col (all rows);
+                #   delta mode   -  HGH cb on last HGH col (all rows);
                 #                 delta cb on delta col, first row only (single cb)
                 #   normal mode  -  cb on rightmost col (all rows)
                 if delta_col is not None:
@@ -795,17 +851,17 @@ class ComparisonHeatmapFigure:
             margin=margin,
         )
 
-        label_gap  = cfg.get("label_gap_px", 42)
+        label_gap  = cfg.get("label_gap_px", 42) + cfg.get("macro_label_extra_shift_px", 0)
         label_mode = cfg.get("label_mode", "center")
         tick_fs    = cfg.get("y_tickfont_size") or cfg.get("x_tickfont_size") or 10
         label_fs   = cfg.get("y_tickfont_size") or cfg.get("x_tickfont_size") or 10
 
         if delta_col is not None:
-            # HGHM colorbars go in the gap; delta colorbar goes at the right.
+            # HGH colorbars go in the gap; delta colorbar goes at the right.
             plot_area_px = max(fig_width - margin.get("l", 90) - margin.get("r", 235), 1)
 
-            # Right edge of the last HGHM column (paper coords, row 1).
-            hgh_ax_num  = delta_col  # 1-based column index of the last HGHM col
+            # Right edge of the last HGH column (paper coords, row 1).
+            hgh_ax_num  = delta_col  # 1-based column index of the last HGH col
             hgh_ax_name = "xaxis" if hgh_ax_num == 1 else f"xaxis{hgh_ax_num}"
             hgh_right   = float(getattr(fig.layout, hgh_ax_name).domain[1])
             hgh_cb_x    = hgh_right + 4.0 / plot_area_px   # 4 px padding
@@ -820,7 +876,7 @@ class ComparisonHeatmapFigure:
                 subplot_h = max(1e-9, y1 - y0)
                 cb_len    = subplot_h * 0.99
 
-                # Reposition HGHM colorbar into the gap.
+                # Reposition HGH colorbar into the gap.
                 hgh_trace_idx = (row_idx - 1) * n_matrices + (delta_col - 1)
                 fig.data[hgh_trace_idx].update(colorbar=dict(
                     x=hgh_cb_x,
@@ -855,7 +911,7 @@ class ComparisonHeatmapFigure:
                     xanchor="left", yanchor=yanchor,
                     align="center" if orientation == "vertical" else "left",
                     xshift=colorbar_thickness + label_gap,
-                    font=dict(size=label_fs),
+                    font=dict(size=label_fs, color=_sample_colorscale_color(row_data.colorscale)),
                 )
 
             # Single delta colorbar spanning the full vertical range.
@@ -915,7 +971,7 @@ class ComparisonHeatmapFigure:
                     xanchor="left", yanchor=yanchor,
                     align="center" if orientation == "vertical" else "left",
                     xshift=colorbar_thickness + label_gap,
-                    font=dict(size=label_fs),
+                    font=dict(size=label_fs, color=_sample_colorscale_color(row_data.colorscale)),
                 )
 
         self._fig = fig
@@ -1074,9 +1130,34 @@ def plot_hierarchical_heatmap(
     output_html: Optional[Union[str, Path]] = None,
     auto_open: bool = False,
     return_figure: bool = True,
+    value_mode: str = "absolute",
+    relative_baseline: float = 1.0,
+    relative_log_base: float = 2.0,
+    relative_percentile: float = 5.0,
+    relative_colorscale: str = "RdBu_r",
+    relative_baseline_label: str = "world",
 ) -> Optional[go.Figure]:
     """
     Create a stacked hierarchical heatmap visualization.
+
+    value_mode:
+        "absolute" (default, unchanged behavior): each macro keeps its own
+        sequential colorscale, cell intensity reads as raw magnitude.
+
+        "relative_log": for indicators already normalized against a world
+        baseline (e.g. CNCI, where 1.0 = world average), cells are colored
+        on a single shared diverging scale (``relative_colorscale``) over
+        log(value / relative_baseline) / log(relative_log_base), so equal
+        distances above and below the baseline get equal color intensity
+        (a doubling and a halving are symmetric). The color range is capped
+        at the [relative_percentile, 100-relative_percentile] percentile of
+        the actual log-ratios in the data (never an arbitrary constant), and
+        the shared colorbar is labeled back in the original value's units.
+        Cells with no underlying data (structural zero-fill) are left blank
+        instead of colored, so "no data" is never confused with "at the
+        baseline". Macro identity, no longer carried by cell color, is kept
+        visible via a colored accent bar and label next to each macro block
+        (colors reused from the same per-macro palette as "absolute" mode).
 
     Parameters
     ----------
@@ -1144,6 +1225,69 @@ def plot_hierarchical_heatmap(
         scales = (scales * ((len(all_macros) // len(scales)) + 1))[: len(all_macros)]
     macro_to_cs = {m: scales[i % len(scales)] for i, m in enumerate(all_macros)}
 
+    # First pass: resolve each macro's row block once, shared by both value modes.
+    macro_subs: Dict[str, pd.DataFrame] = {}
+    for macro in selected_macros:
+        mesos = macro_to_mesos.get(macro, [])
+        available = [m for m in mesos if m in evolution_matrix.index]
+        if not available:
+            continue
+
+        sub = evolution_matrix.loc[available].reindex(columns=years_list, fill_value=0.0)
+
+        if filter_zero_rows:
+            sub = sub[~np.isclose(sub.values.sum(axis=1), 0.0)]
+
+        if sub.empty or np.allclose(sub.values, 0.0):
+            if hide_empty_macros or sub.empty:
+                continue
+
+        macro_subs[macro] = sub
+
+    relative_mode = value_mode == "relative_log"
+    if relative_mode:
+        log_subs: Dict[str, pd.DataFrame] = {}
+        all_log_values: List[float] = []
+        for macro, sub in macro_subs.items():
+            ratio = sub / relative_baseline
+            with np.errstate(divide="ignore", invalid="ignore"):
+                log_vals = np.log(ratio.values) / np.log(relative_log_base)
+            # A structural 0.0 fill (no data that year) reads as -inf here;
+            # relative_log assumes the indicator can never legitimately be 0
+            # (true for ratio measures like CNCI), so treat it as missing.
+            log_vals = np.where(sub.values > 0, log_vals, np.nan)
+            log_subs[macro] = pd.DataFrame(log_vals, index=sub.index, columns=sub.columns)
+            finite = log_vals[np.isfinite(log_vals)]
+            if finite.size:
+                all_log_values.append(finite)
+
+        if not all_log_values:
+            raise ValueError("relative_log: no finite (non-zero) values found to compute a color range")
+
+        flat = np.concatenate(all_log_values)
+        p = float(relative_percentile)
+        lo, hi = np.percentile(flat, [p, 100.0 - p])
+        cap = max(abs(lo), abs(hi), 1e-6)
+
+        tick_step = max(1, round(cap / 3))
+        tickvals = list(range(-int(np.ceil(cap)), int(np.ceil(cap)) + 1, tick_step))
+        if 0 not in tickvals:
+            tickvals.append(0)
+            tickvals.sort()
+
+        def _ratio_label(v: int) -> str:
+            ratio_val = relative_baseline * (relative_log_base ** v)
+            return f"{relative_baseline_label} (1x)" if v == 0 else f"{ratio_val:.3g}x"
+
+        colorbar_tickvals = tickvals
+        colorbar_ticktext = [_ratio_label(v) for v in tickvals]
+        zmin, zmax = -cap, cap
+    else:
+        zmin = cfg.get("zmin", 0.0)
+        zmax = cfg.get("zmax", 1.0)
+        colorbar_tickvals = None
+        colorbar_ticktext = None
+
     fig_builder = StackedHeatmapFigure(
         title=title,
         html_path=output_html,
@@ -1166,8 +1310,8 @@ def plot_hierarchical_heatmap(
         label_gap_px=cfg.get("label_gap_px", 42),
         title_wrap_chars=cfg.get("title_wrap_chars", 70),
         vertical_spacing=cfg.get("vertical_spacing", 0.0),
-        zmin=cfg.get("zmin", 0.0),
-        zmax=cfg.get("zmax", 1.0),
+        zmin=zmin,
+        zmax=zmax,
         title_font_size=cfg.get("title_font_size", 16),
         title_y=cfg.get("title_y", 0.99),
         title_pad_b=cfg.get("title_pad_b", 26),
@@ -1177,30 +1321,36 @@ def plot_hierarchical_heatmap(
         hide_row_labels=cfg.get("hide_row_labels", False),
         hide_colorbar=cfg.get("hide_colorbar", False),
         hide_macro_labels=cfg.get("hide_macro_labels", False),
+        colorbar_title=f"value vs. {relative_baseline_label}" if relative_mode else "",
+        colorbar_tickvals=colorbar_tickvals,
+        colorbar_ticktext=colorbar_ticktext,
+        accent_width_px=cfg.get("accent_width_px", 10),
+        accent_gap_px=cfg.get("accent_gap_px", 3),
+        macro_label_extra_shift_px=cfg.get(
+            "macro_label_extra_shift_px", 70 if relative_mode else 0
+        ),
     )
 
-    for macro in selected_macros:
-        mesos = macro_to_mesos.get(macro, [])
-        available = [m for m in mesos if m in evolution_matrix.index]
-        if not available:
-            continue
-
-        sub = evolution_matrix.loc[available].reindex(columns=years_list, fill_value=0.0)
-
-        if filter_zero_rows:
-            sub = sub[~np.isclose(sub.values.sum(axis=1), 0.0)]
-
-        if sub.empty or np.allclose(sub.values, 0.0):
-            if hide_empty_macros or sub.empty:
-                continue
-
-        fig_builder.add_heatmap(
-            name=macro,
-            row_labels=sub.index.tolist(),
-            z=sub.values,
-            colorscale=macro_to_cs.get(macro, scales[0]),
-            invert_display_order=True,
-        )
+    for macro, sub in macro_subs.items():
+        if relative_mode:
+            fig_builder.add_heatmap(
+                name=macro,
+                row_labels=sub.index.tolist(),
+                z=log_subs[macro].values,
+                colorscale=relative_colorscale,
+                invert_display_order=True,
+                label_color=_sample_colorscale_color(macro_to_cs.get(macro, scales[0])),
+                accent_color=_sample_colorscale_color(macro_to_cs.get(macro, scales[0])),
+                preserve_nan=True,
+            )
+        else:
+            fig_builder.add_heatmap(
+                name=macro,
+                row_labels=sub.index.tolist(),
+                z=sub.values,
+                colorscale=macro_to_cs.get(macro, scales[0]),
+                invert_display_order=True,
+            )
 
     fig = fig_builder.build()
 

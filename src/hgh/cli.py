@@ -12,6 +12,10 @@ Commands
   hgh wos label        -- label merged file with taxonomy topics
   hgh wos indicators   -- compute yearly bibliometric indicators
   hgh wos build-wb     -- convert indicators output to EvolutionWorkbook Excel
+  hgh incites build            -- single-entity HGH straight from an InCites export
+  hgh incites export-workbook  -- convert an InCites export into an EvolutionWorkbook (xlsx/csv)
+  hgh incites compare          -- compare two InCites Research Area exports with a delta panel
+  hgh incites evolution-trend  -- collapse one indicator across topics into a single BRICS-vs-G7 trend line
 """
 
 from __future__ import annotations
@@ -24,12 +28,14 @@ from rich.console import Console
 
 from hgh.analytics.cli import app as analytics_app
 from hgh.io.wos.cli import app as wos_app
+from hgh.io.incites.cli import app as incites_app
 
 _console = Console()
 
 app = typer.Typer(help="hgh  -  Hierarchical Grid Heatmap toolkit.")
 app.add_typer(analytics_app, name="analytics")
 app.add_typer(wos_app, name="wos")
+app.add_typer(incites_app, name="incites")
 
 
 @app.command("heneh")

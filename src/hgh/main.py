@@ -71,6 +71,12 @@ def build_hgh(
     export: Optional[dict] = None,
     auto_open: bool = False,
     show: bool = True,
+    value_mode: str = "absolute",
+    relative_baseline: float = 1.0,
+    relative_log_base: float = 2.0,
+    relative_percentile: float = 5.0,
+    relative_colorscale: str = "RdBu_r",
+    relative_baseline_label: str = "world",
 ) -> Dict[str, go.Figure]:
     """
     Single-workbook pipeline: load workbook and taxonomy, compute evolution matrix, visualize.
@@ -116,6 +122,10 @@ def build_hgh(
         Open the saved HTML in a browser immediately.
     show:
         Call fig.show() when no output path is configured.
+    value_mode, relative_baseline, relative_log_base, relative_percentile, relative_colorscale:
+        See plot_hierarchical_heatmap. "absolute" (default) is unchanged;
+        "relative_log" is for already world-normalized indicators (e.g. CNCI)
+        and colors cells on a shared diverging scale instead of per-macro.
 
     Returns
     -------
@@ -157,6 +167,12 @@ def build_hgh(
             filter_zero_rows=filter_zero_rows,
             output_html=None,
             return_figure=True,
+            value_mode=value_mode,
+            relative_baseline=relative_baseline,
+            relative_log_base=relative_log_base,
+            relative_percentile=relative_percentile,
+            relative_colorscale=relative_colorscale,
+            relative_baseline_label=relative_baseline_label,
         )
 
         html_p = None
@@ -579,6 +595,12 @@ def build_hgh_comparison(
     show_delta: bool = False,
     delta_label: Optional[str] = None,
     delta_gap_px: int = 100,
+    delta_range: tuple = (-1.0, 1.0),
+    panel_range: Optional[tuple] = None,
+    panel_colorscale: Optional[str] = None,
+    delta_colorscale: str = "RdYlGn",
+    relative_baseline: float = 1.0,
+    relative_log_base: float = 2.0,
     normalization: str = "coverage",
     title: Optional[str] = None,
     trace_level: str = "macro",
@@ -627,6 +649,25 @@ def build_hgh_comparison(
         Header for the delta panel.  Defaults to "Delta (<left> - <right>)".
     delta_gap_px:
         Gap in pixels before the delta panel.
+    delta_range:
+        (zmin, zmax) for the delta panel's diverging colorscale. Defaults to
+        (-1.0, 1.0), which fits normalization modes bounded to [0, 1]. Widen
+        this for measures on a different scale (e.g. a raw CNCI delta).
+    panel_range:
+        (zmin, zmax) applied to the left/right panels (per-macro colorscale
+        kept). None (default) keeps the existing [0, 1] hardcoded range,
+        unchanged. Set this when normalization="raw" and the measure isn't
+        bounded to [0, 1] (e.g. CNCI).
+    panel_colorscale:
+        Colorscale forced on the left/right panels, overriding the per-macro
+        palette. None (default) keeps the per-macro colorscale, unchanged.
+        Set to e.g. "RdBu_r" together with normalization="relative_log" so all
+        panels share one diverging scale (red = high, blue = low).
+    delta_colorscale:
+        Colorscale for the delta panel. Defaults to "RdYlGn" (unchanged).
+    relative_baseline, relative_log_base:
+        Only used when normalization="relative_log" -- see
+        EvolutionWorkbook.evolution_matrix.
     align_periods:
         Trim both matrices to their shared periods (default True).
     (remaining parameters identical to build_hgh)
@@ -651,6 +692,8 @@ def build_hgh_comparison(
             normalization_mode=normalization,
             hill_q=hill_q,
             hill_base=hill_base,
+            relative_baseline=relative_baseline,
+            relative_log_base=relative_log_base,
         )
         return _trim_periods(mat, period_start, period_end)
 
@@ -680,10 +723,23 @@ def build_hgh_comparison(
         matrices.append(delta_mat)
         labels.append(d_lbl)
 
-    fig_title = title or f"HGHM Comparison  -  {labels[0]} vs {labels[1]} ({normalization})"
+    fig_title = title or f"HGH Comparison  -  {labels[0]} vs {labels[1]} ({normalization})"
 
-    delta_idx   = len(matrices) - 1 if show_delta else None
-    d_col_cfg   = [None] * (len(matrices) - 1) + [{"colorscale": "RdYlGn", "zmin": -1.0, "zmax": 1.0}] if show_delta else None
+    delta_idx = len(matrices) - 1 if show_delta else None
+
+    n_panel_cols = len(matrices) - (1 if show_delta else 0)
+    panel_cfg: Optional[Dict] = None
+    if panel_range is not None or panel_colorscale is not None:
+        panel_cfg = {}
+        if panel_range is not None:
+            panel_cfg["zmin"], panel_cfg["zmax"] = panel_range
+        if panel_colorscale is not None:
+            panel_cfg["colorscale"] = panel_colorscale
+    d_col_cfg: Optional[List[Optional[Dict]]] = [panel_cfg] * n_panel_cols
+    if show_delta:
+        d_col_cfg.append({"colorscale": delta_colorscale, "zmin": delta_range[0], "zmax": delta_range[1]})
+    elif panel_cfg is None:
+        d_col_cfg = None
 
     fig = plot_hierarchical_heatmap_comparison(
         evolution_matrices=matrices,
@@ -748,7 +804,7 @@ def build_hgh_multiple(
     show: bool = True,
 ) -> Optional[go.Figure]:
     """
-    Side-by-side HGHM for N focal units from a single multi-unit CSV.
+    Side-by-side HGH for N focal units from a single multi-unit CSV.
 
     The CSV is read only once regardless of how many focal units are selected.
     Panels are automatically aligned to the intersection of their temporal
@@ -823,7 +879,7 @@ def build_hgh_multiple(
         else kind.title()
     )
     fig_title = title or (
-        f"HGHM Multi-unit  -  {kind_label} ({normalization})  -  "
+        f"HGH Multi-unit  -  {kind_label} ({normalization})  -  "
         + ", ".join(unit_labels)
     )
 

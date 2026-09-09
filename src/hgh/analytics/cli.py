@@ -159,10 +159,24 @@ def delta(
     meso_col: str = typer.Option("meso", help="Meso column name in taxonomy"),
     output: Path = typer.Option(Path("delta_results"), help="Output directory"),
     threshold: float = typer.Option(0.01, help="Tie threshold"),
+    by_macro_trend: bool = typer.Option(
+        False, "--by-macro-trend/--no-by-macro-trend",
+        help="Also save dominance_by_macro_period.csv and delta_trend_by_macro.html "
+             "(mean delta per macro area over time, overlaid on the overall trend). "
+             "Requires --taxonomy. Off by default; existing outputs are unchanged either way.",
+    ),
+    tab10_colors: bool = typer.Option(
+        False, "--tab10-colors/--no-tab10-colors",
+        help="Only relevant with --by-macro-trend. Default (off) colors each macro "
+             "line from the same colorscale family the HGH heatmaps use for it, "
+             "tuned to stay distinguishable across all 10. Pass --tab10-colors for "
+             "the flatly-categorical tab10 palette instead -- separates the 10 lines "
+             "more strongly, at the cost of matching nothing else in the toolkit.",
+    ),
 ) -> None:
     """Delta analysis between two CT evolution matrices."""
     import pandas as pd
-    from hgh.analytics.delta import DeltaAnalyzer, plot_delta_heatmap, plot_dominance_map
+    from hgh.analytics.delta import DeltaAnalyzer, plot_delta_heatmap, plot_dominance_map, plot_delta_trend
 
     output.mkdir(parents=True, exist_ok=True)
 
@@ -176,7 +190,7 @@ def delta(
 
     analyzer = DeltaAnalyzer(mat1, mat2, ct1_label, ct2_label, threshold)
     stats = analyzer.summary_stats()
-    typer.echo(f"  {ct1_label} leads: {stats['ct1_leads_pct']:.1f}%  {ct2_label} leads: {stats['ct2_leads_pct']:.1f}%")
+    typer.echo(f"  {ct1_label} leads: {stats[f'{ct1_label}_leads_pct']:.1f}%  {ct2_label} leads: {stats[f'{ct2_label}_leads_pct']:.1f}%")
     typer.echo(f"  Mean delta: {stats['mean_delta']:+.4f}")
 
     analyzer.delta.to_csv(output / "delta_matrix.csv")
@@ -185,11 +199,13 @@ def delta(
     analyzer.dominance.to_csv(output / "dominance_matrix.csv")
     typer.echo(f"  saved: {output / 'dominance_matrix.csv'}")
 
-    analyzer.dominance_by_period().to_csv(output / "dominance_by_period.csv", index=False)
+    by_period = analyzer.dominance_by_period()
+    by_period.to_csv(output / "dominance_by_period.csv", index=False)
     analyzer.dominance_by_meso().to_csv(output / "dominance_by_meso.csv", index=False)
     analyzer.top_differences(100).to_csv(output / "top_differences.csv", index=False)
     analyzer.to_long_format().to_csv(output / "comparison_long.csv", index=False)
 
+    by_macro_period_df = None
     if taxonomy is not None:
         tax_df = pd.read_csv(taxonomy)
         analyzer.dominance_by_macro(tax_df, macro_col, meso_col).to_csv(
@@ -197,11 +213,28 @@ def delta(
         )
         typer.echo(f"  saved: {output / 'dominance_by_macro.csv'}")
 
+        if by_macro_trend:
+            by_macro_period_df = analyzer.dominance_by_macro_period(tax_df, macro_col, meso_col)
+            by_macro_period_df.to_csv(output / "dominance_by_macro_period.csv", index=False)
+            typer.echo(f"  saved: {output / 'dominance_by_macro_period.csv'}")
+    elif by_macro_trend:
+        typer.echo("  --by-macro-trend requires --taxonomy; skipping the by-macro trend outputs.")
+
     plot_delta_heatmap(analyzer.delta, ct1_label, ct2_label, output / "delta_heatmap.html")
     typer.echo(f"  saved: {output / 'delta_heatmap.html'}")
 
     plot_dominance_map(analyzer.dominance, ct1_label, ct2_label, output / "dominance_map.html")
     typer.echo(f"  saved: {output / 'dominance_map.html'}")
+
+    plot_delta_trend(by_period, ct1_label, ct2_label, output / "delta_trend.html")
+    typer.echo(f"  saved: {output / 'delta_trend.html'}")
+
+    if by_macro_period_df is not None:
+        plot_delta_trend(
+            by_period, ct1_label, ct2_label, output / "delta_trend_by_macro.html",
+            by_macro=by_macro_period_df, use_tab10=tab10_colors,
+        )
+        typer.echo(f"  saved: {output / 'delta_trend_by_macro.html'}")
 
     typer.echo("=" * 70)
     typer.echo("DONE")
@@ -383,3 +416,49 @@ def compare(
     typer.echo(f"  saved: {output / 'comparison_trends.html'}")
 
     typer.echo(f"\nOutput -> {output}")
+
+
+@app.command("combined-trend")
+def combined_trend(
+    inputs: List[str] = typer.Option(
+        ..., "--input",
+        help="One per indicator, as LABEL=DIR where DIR is an `hgh analytics delta --output` "
+             "directory (e.g. --input CNCI=outputs/world_groups/delta/cnci). Repeat for each "
+             "indicator to include.",
+    ),
+    show_macro: bool = typer.Option(
+        False, "--show-macro/--no-show-macro",
+        help="Also draw each panel's per-macro-area lines. Requires every selected indicator's "
+             "directory to have dominance_by_macro_period.csv (rerun `hgh analytics delta "
+             "--by-macro-trend` for any that don't).",
+    ),
+    tab10_colors: bool = typer.Option(
+        False, "--tab10-colors/--no-tab10-colors",
+        help="Only relevant with --show-macro. Same choice as `delta --tab10-colors`: default "
+             "(off) matches the HGH heatmaps' macro colors; on uses the flatly-categorical tab10 palette.",
+    ),
+    output: Path = typer.Option(..., "-o", "--output", help="Output HTML path for the mean-delta small multiples"),
+    output_share: Path = typer.Option(..., "--output-share", help="Output HTML path for the share-of-topics-led small multiples"),
+) -> None:
+    """Combine several already-run `hgh analytics delta` results into two small-multiples
+    pages -- one indicator per panel, each with its own scale -- so multiple indicators'
+    convergence can be compared side by side on one image instead of opening each separately."""
+    from hgh.analytics.delta import combine_dominance_data, plot_combined_mean_delta_grid, plot_combined_share_grid
+
+    parsed: dict = {}
+    for item in inputs:
+        if "=" not in item:
+            typer.echo(f"Error: --input '{item}' must be in LABEL=DIR form.")
+            raise typer.Exit(1)
+        label, d = item.split("=", 1)
+        parsed[label] = d
+
+    data = combine_dominance_data(parsed)
+
+    output.parent.mkdir(parents=True, exist_ok=True)
+    plot_combined_mean_delta_grid(data, show_macro=show_macro, use_tab10=tab10_colors, output_path=output)
+    typer.echo(f"  saved: {output}")
+
+    output_share.parent.mkdir(parents=True, exist_ok=True)
+    plot_combined_share_grid(data, output_path=output_share)
+    typer.echo(f"  saved: {output_share}")
