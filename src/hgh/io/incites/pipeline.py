@@ -16,6 +16,15 @@ from hgh.io.incites.reader import OntologyLevel, load_incites_topics
 from hgh.main import build_hgh_comparison
 
 
+def _comparison_figure_overrides(color_row_labels_by_macro: bool, macro_accent_strip: bool) -> Optional[dict]:
+    overrides: dict = {}
+    if color_row_labels_by_macro:
+        overrides["color_row_labels_by_macro"] = True
+    if macro_accent_strip:
+        overrides["macro_accent_strip"] = True
+    return overrides or None
+
+
 def load_incites_workbook(
     path: Union[str, Path],
     *,
@@ -56,6 +65,7 @@ def build_hgh_incites_comparison(
     delta_symmetric_abs_max: bool = False,
     panel_colorscale_override: Optional[str] = None,
     color_row_labels_by_macro: bool = False,
+    macro_accent_strip: bool = False,
     trace_level: str = "macro",
     period_start: Optional[str] = None,
     period_end: Optional[str] = None,
@@ -115,6 +125,15 @@ def build_hgh_incites_comparison(
         most useful exactly when panel_colorscale_override or a tight
         delta_range/panel_range has made the per-macro cell colors no longer
         distinguishable on their own.
+
+    macro_accent_strip:
+        Adds a narrow macro-identity accent strip left of the row labels
+        (one solid color per macro block, same source as color_row_labels_by_macro
+        and the macro name annotation) -- the same visual as
+        `hgh analytics delta --macro-accent-strip`, for the same reason:
+        makes macro identity legible even when panel_colorscale_override
+        or a diverging delta scale has made the cell colors themselves
+        uninformative about which macro a row belongs to.
 
     panel_colorscale_override:
         Force a single named Plotly colorscale (e.g. "RdBu_r") onto both
@@ -214,7 +233,7 @@ def build_hgh_incites_comparison(
         row_level=ontology_level,
         leaf_level_in_data=ontology_level,
         value_field="count",
-        figure_overrides={"color_row_labels_by_macro": True} if color_row_labels_by_macro else None,
+        figure_overrides=_comparison_figure_overrides(color_row_labels_by_macro, macro_accent_strip),
         period_start=period_start,
         period_end=period_end,
         out_html=out_html,

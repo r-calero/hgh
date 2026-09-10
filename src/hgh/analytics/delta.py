@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple, Union
+from typing import Dict, List, Optional, Sequence, Tuple, Union
 
 import numpy as np
 import pandas as pd
@@ -238,24 +238,135 @@ DIVERGING_COLORSCALE = [
 ]
 
 
+def _row_label_margin_l(row_labels: Sequence[str], char_px: float = 6.5, pad_px: int = 20, minimum_px: int = 150, strip_px: int = 0) -> int:
+    """Left margin (px) wide enough for the longest ``row_labels`` entry.
+
+    plot_delta_heatmap/plot_dominance_map pin this explicitly (rather than
+    a flat default plus Plotly's automargin) so the plot area's actual
+    rendered width always matches what the accent-strip shapes were
+    computed against -- automargin silently widens the margin at render
+    time when a flat default is too small for the label text, which shifts
+    the plot area without moving the shapes (computed ahead of render), the
+    root cause of a past strip-vs-row misalignment bug. ``strip_px``, when
+    given, reserves extra room so the accent strip doesn't overlap the tail
+    of the label text.
+    """
+    longest = max((len(str(r)) for r in row_labels), default=0)
+    return max(minimum_px, longest * char_px + pad_px + strip_px)
+
+
+def _macro_accent_shapes(
+    row_index: Sequence,
+    taxonomy: pd.DataFrame,
+    macro_col: str = "macro",
+    meso_col: str = "meso",
+    plot_area_px: int = 700,
+    margin_l_px: int = 200,
+    accent_width_px: int = 10,
+    edge_pad_px: int = 6,
+):
+    """
+    Build the shapes needed to draw a macro-identity accent strip left of a
+    flat (non-HGH) heatmap's row labels: ``plot_delta_heatmap`` and
+    ``plot_dominance_map`` show all meso rows on one shared y-axis, so
+    (unlike the HGH heatmaps, which stack one y-axis per macro block) their
+    row *labels* can't be tinted individually -- Plotly only colors a whole
+    axis's tick font at once. A solid-color strip sidesteps that by drawing
+    one small rectangle per row next to its label, instead of tinting the
+    label text itself. Each rectangle gets its own solid color, using the
+    same hgh.palette position-based colors as everywhere else in the
+    toolkit.
+
+    Drawn as one fig.add_shape() rectangle per row, positioned with
+    xref="paper" and yref="y" (the heatmap's own categorical y-axis, using
+    the row's 0-based serial position -- the same coordinate system Plotly
+    places the heatmap cells in). Tying the strip to the real data axis
+    this way, one shape per row, is what guarantees it lines up 1:1 with
+    the row labels -- unlike drawing it as a second heatmap trace in its
+    own subplot column, which relies on two independently-specified
+    categorical axes staying in sync and doesn't.
+
+    The strip sits flush against the figure's own left edge (``edge_pad_px``
+    in from it), OUTSIDE the row labels, not between the labels and the
+    axis: Plotly renders categorical y tick labels right-aligned with only
+    a tiny, fixed gap before the axis regardless of how wide the margin is
+    -- so a strip placed there (as StackedHeatmapFigure's HGH accent bar
+    can, since it draws its own label text rather than using native tick
+    labels) always overlaps the label text. Placing it outside the labels
+    instead avoids that: ``margin_l_px`` must be wide enough to fit both
+    the strip and the longest label (see ``_row_label_margin_l``).
+
+    ``plot_area_px``/``margin_l_px`` must be the actual rendered plot area
+    width and left margin (figure width minus left/right margins), since
+    Plotly's xref="paper" unit is a fraction of the plot area, measured
+    from the axis -- pass the wrong values and the strip renders at the
+    wrong x position. Callers must also pin the y-axis's left margin
+    (``automargin=False``, explicit ``margin.l``) so Plotly doesn't
+    silently widen the plot area past what was assumed here.
+
+    Returns the list of shape dicts, ready to extend fig.layout.shapes.
+    """
+    meso_to_macro = dict(zip(
+        taxonomy[meso_col].astype(str).str.strip(),
+        taxonomy[macro_col].astype(str).str.strip(),
+    ))
+    macro_order_list = ordered_unique(taxonomy[macro_col].astype(str).str.strip())
+    position_of = {m: i for i, m in enumerate(macro_order_list)}
+
+    macro_names = [meso_to_macro.get(str(r), "Unknown") for r in row_index]
+    colors = [color_for_position(position_of.get(m, 0)) for m in macro_names]
+
+    # Position relative to the axis (paper x=0), measured as a distance
+    # back from the figure's left edge -- x0 is the strip's outer
+    # (leftmost) edge, x1 its inner edge, closer to the axis.
+    dist_outer_px = margin_l_px - edge_pad_px
+    dist_inner_px = margin_l_px - edge_pad_px - accent_width_px
+    x0 = -dist_outer_px / max(plot_area_px, 1)
+    x1 = -dist_inner_px / max(plot_area_px, 1)
+    shapes = []
+    for i, color in enumerate(colors):
+        shapes.append(dict(
+            type="rect", xref="paper", yref="y",
+            x0=x0, x1=x1,
+            y0=i - 0.5, y1=i + 0.5,
+            fillcolor=color, line_width=0,
+            layer="above",
+        ))
+    return shapes
+
+
 def plot_delta_heatmap(
     delta_matrix: pd.DataFrame,
     ct1_label: str,
     ct2_label: str,
     output_path: Optional[Path],
     title: str = None,
+    taxonomy: Optional[pd.DataFrame] = None,
+    macro_col: str = "macro",
+    meso_col: str = "meso",
 ) -> go.Figure:
-    """Create an interactive delta heatmap."""
+    """
+    Create an interactive delta heatmap.
+
+    taxonomy:
+        Optional. When given, adds a narrow macro-identity accent strip to
+        the left of the heatmap (one solid color per row, from
+        hgh.palette), since this heatmap's 326-odd rows share a single
+        y-axis and so -- unlike the HGH heatmaps -- can't have their row
+        *labels* individually tinted. Left as None (default), the figure is
+        unchanged from before this parameter existed.
+    """
     if title is None:
         title = f"Delta Heatmap: {ct1_label} - {ct2_label}"
 
     n_rows = len(delta_matrix.index)
     height = max(400, min(50 + n_rows * 18, 3000))
+    row_labels = [str(r) for r in delta_matrix.index]
 
-    fig = go.Figure(data=go.Heatmap(
+    main_heatmap = go.Heatmap(
         z=delta_matrix.values,
         x=[str(c) for c in delta_matrix.columns],
-        y=[str(r) for r in delta_matrix.index],
+        y=row_labels,
         colorscale=DIVERGING_COLORSCALE,
         zmin=-1, zmax=1,
         colorbar=dict(
@@ -264,14 +375,31 @@ def plot_delta_heatmap(
             ticktext=[f"{ct2_label} +1", "-0.5", "0", "+0.5", f"{ct1_label} +1"],
         ),
         hovertemplate="<b>%{y}</b><br><b>%{x}</b><br>Delta: %{z:.3f}<extra></extra>",
-    ))
+    )
+
+    fig_width = 1000
+    margin_r = 100
+    margin_l = _row_label_margin_l(row_labels, strip_px=16) if taxonomy is not None else 200
+
+    fig = go.Figure(data=main_heatmap)
     fig.update_layout(
-        title=dict(text=title, x=0.5),
         xaxis=dict(title="Period", tickangle=45, side="top"),
         yaxis=dict(title="Meso Topic", autorange="reversed"),
-        height=height, width=1000,
-        margin=dict(l=200, r=100, t=100, b=50),
     )
+    if taxonomy is not None:
+        # Pin the margin so it matches what the accent-strip shapes below
+        # were computed against -- see _row_label_margin_l.
+        fig.update_layout(yaxis=dict(automargin=False))
+
+    fig.update_layout(
+        title=dict(text=title, x=0.5),
+        height=height, width=fig_width,
+        margin=dict(l=margin_l, r=margin_r, t=100, b=50),
+    )
+    if taxonomy is not None:
+        plot_area_px = fig_width - margin_l - margin_r
+        shapes = _macro_accent_shapes(delta_matrix.index, taxonomy, macro_col, meso_col, plot_area_px=plot_area_px, margin_l_px=margin_l)
+        fig.update_layout(shapes=shapes)
     if output_path is not None:
         fig.write_html(str(output_path), include_plotlyjs="cdn")
     return fig
@@ -282,18 +410,27 @@ def plot_dominance_map(
     ct1_label: str,
     ct2_label: str,
     output_path: Optional[Path],
+    taxonomy: Optional[pd.DataFrame] = None,
+    macro_col: str = "macro",
+    meso_col: str = "meso",
 ) -> go.Figure:
-    """Create a categorical dominance map."""
+    """
+    Create a categorical dominance map.
+
+    taxonomy: see plot_delta_heatmap -- same optional macro-identity accent
+    strip, for the same reason (one shared y-axis across all rows).
+    """
     n_rows = len(dominance_matrix.index)
     height = max(400, min(50 + n_rows * 18, 3000))
+    row_labels = [str(r) for r in dominance_matrix.index]
 
     z_normalized = (dominance_matrix.values + 1) / 2
     colorscale = [[0.0, "#e41a1c"], [0.5, "#f0f0f0"], [1.0, "#4daf4a"]]
 
-    fig = go.Figure(data=go.Heatmap(
+    main_heatmap = go.Heatmap(
         z=z_normalized,
         x=[str(c) for c in dominance_matrix.columns],
-        y=[str(r) for r in dominance_matrix.index],
+        y=row_labels,
         colorscale=colorscale,
         zmin=0, zmax=1,
         colorbar=dict(
@@ -302,14 +439,29 @@ def plot_dominance_map(
             ticktext=[ct2_label, "Tie", ct1_label],
         ),
         hovertemplate="<b>%{y}</b><br><b>%{x}</b><extra></extra>",
-    ))
+    )
+
+    fig_width = 1000
+    margin_r = 100
+    margin_l = _row_label_margin_l(row_labels, strip_px=16) if taxonomy is not None else 200
+
+    fig = go.Figure(data=main_heatmap)
     fig.update_layout(
-        title=dict(text=f"Dominance Map: {ct1_label} vs {ct2_label}", x=0.5),
         xaxis=dict(title="Period", tickangle=45, side="top"),
         yaxis=dict(title="Meso Topic", autorange="reversed"),
-        height=height, width=1000,
-        margin=dict(l=200, r=100, t=100, b=50),
     )
+    if taxonomy is not None:
+        fig.update_layout(yaxis=dict(automargin=False))
+
+    fig.update_layout(
+        title=dict(text=f"Dominance Map: {ct1_label} vs {ct2_label}", x=0.5),
+        height=height, width=fig_width,
+        margin=dict(l=margin_l, r=margin_r, t=100, b=50),
+    )
+    if taxonomy is not None:
+        plot_area_px = fig_width - margin_l - margin_r
+        shapes = _macro_accent_shapes(dominance_matrix.index, taxonomy, macro_col, meso_col, plot_area_px=plot_area_px, margin_l_px=margin_l)
+        fig.update_layout(shapes=shapes)
     if output_path is not None:
         fig.write_html(str(output_path), include_plotlyjs="cdn")
     return fig

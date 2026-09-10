@@ -697,11 +697,32 @@ class ComparisonHeatmapFigure:
         cell_w = cfg.get("cell_width_px", cell_h)
         char_w = cfg.get("char_width_px", 7)
         label_orientation_mode = cfg.get("label_orientation", "auto")
-        margin = cfg.get("margin", {"l": 90, "r": 235, "t": 130, "b": 35})
+        margin = dict(cfg.get("margin", {"l": 90, "r": 235, "t": 130, "b": 35}))
         hide_row_labels   = bool(cfg.get("hide_row_labels", False))
         hide_colorbar     = bool(cfg.get("hide_colorbar", False))
         hide_macro_labels = bool(cfg.get("hide_macro_labels", False))
         colorbar_thickness = cfg.get("colorbar_thickness", 12)
+
+        # A macro-identity accent strip (opt-in via figure_cfg["macro_accent_strip"])
+        # sits left of the row labels, like StackedHeatmapFigure's accent bar. It
+        # can't sit between the labels and the axis: Plotly renders categorical
+        # y tick labels right-aligned with only a tiny, fixed gap before the axis
+        # regardless of the configured margin, so anything placed there overlaps
+        # the label text (see hgh.analytics.delta._macro_accent_shapes, which hit
+        # the same issue). Placing it outside the labels instead needs the left
+        # margin sized for both the strip and the longest label, and Plotly's own
+        # automargin turned off so it can't silently widen the plot area past
+        # what this was computed against.
+        macro_accent_strip = bool(cfg.get("macro_accent_strip", False))
+        accent_strip_width_px = int(cfg.get("macro_accent_strip_width_px", 10))
+        accent_strip_edge_pad_px = int(cfg.get("macro_accent_strip_edge_pad_px", 6))
+        if macro_accent_strip:
+            longest_label = max(
+                (len(str(lbl)) for r in self._rows for lbl in r.row_labels),
+                default=0,
+            )
+            needed_l = int(longest_label * char_w + 20 + accent_strip_edge_pad_px + accent_strip_width_px)
+            margin["l"] = max(margin.get("l", 90), needed_l)
 
         matrix_width = len(common_cols) * cell_w
 
@@ -829,6 +850,10 @@ class ComparisonHeatmapFigure:
         y_kw: dict = {"ticklabelposition": "outside", "ticks": ""}
         if cfg.get("y_ticklabel_standoff"):
             y_kw["ticklabelstandoff"] = cfg["y_ticklabel_standoff"]
+        if macro_accent_strip:
+            # Pin the margin so it matches what the accent-strip shapes below
+            # were computed against -- see the macro_accent_strip block above.
+            y_kw["automargin"] = False
         color_row_labels_by_macro = bool(cfg.get("color_row_labels_by_macro", False))
         for row in range(1, n_macro_rows + 1):
             row_y_kw = dict(y_kw)
@@ -998,6 +1023,23 @@ class ComparisonHeatmapFigure:
                     align="center" if orientation == "vertical" else "left",
                     xshift=colorbar_thickness + label_gap,
                     font=dict(size=label_fs, color=row_data.identity_color or _sample_colorscale_color(row_data.colorscale)),
+                )
+
+        if macro_accent_strip:
+            plot_area_px = max(fig_width - margin.get("l", 90) - margin.get("r", 235), 1)
+            dist_outer_px = margin.get("l", 90) - accent_strip_edge_pad_px
+            dist_inner_px = dist_outer_px - accent_strip_width_px
+            x0 = -dist_outer_px / plot_area_px
+            x1 = -dist_inner_px / plot_area_px
+            for row_idx, row_data in enumerate(self._rows, start=1):
+                ax_idx   = (row_idx - 1) * n_matrices + 1
+                yax_name = "yaxis" if ax_idx == 1 else f"yaxis{ax_idx}"
+                dom      = getattr(fig.layout, yax_name).domain
+                fig.add_shape(
+                    type="rect", xref="paper", yref="paper",
+                    x0=x0, x1=x1, y0=float(dom[0]), y1=float(dom[1]),
+                    fillcolor=row_data.identity_color or _sample_colorscale_color(row_data.colorscale),
+                    line_width=0, layer="above",
                 )
 
         self._fig = fig

@@ -207,6 +207,12 @@ def compare(
              "when --panel-colorscale or a tight --panel-zmin/--panel-zmax has made the per-macro "
              "cell colors no longer distinguishable on their own.",
     ),
+    macro_accent_strip: bool = typer.Option(
+        False, "--macro-accent-strip/--no-macro-accent-strip",
+        help="Add a narrow macro-identity accent strip left of the row labels (one solid color per "
+             "macro block, same source as --color-row-labels-by-macro) -- the same visual as "
+             "'hgh analytics delta --macro-accent-strip'.",
+    ),
     output: Optional[Path] = typer.Option(None, "-o", "--output", help="Output HTML path (omit to display in browser)"),
     period_start: Optional[str] = typer.Option(None, help="First year to include"),
     period_end: Optional[str] = typer.Option(None, help="Last year to include"),
@@ -249,6 +255,7 @@ def compare(
         delta_symmetric_abs_max=delta_symmetric_abs_max,
         panel_colorscale_override=panel_colorscale,
         color_row_labels_by_macro=color_row_labels_by_macro,
+        macro_accent_strip=macro_accent_strip,
         period_start=period_start,
         period_end=period_end,
         out_html=output,
