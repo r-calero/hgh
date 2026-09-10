@@ -7,6 +7,8 @@ import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
 
+from hgh.palette import TAB10_PALETTE, color_for_position, ordered_unique
+
 
 class DeltaAnalyzer:
     """Analyzes cell-by-cell differences between two CT evolution matrices."""
@@ -98,6 +100,7 @@ class DeltaAnalyzer:
             taxonomy[meso_col].astype(str).str.strip(),
             taxonomy[macro_col].astype(str).str.strip(),
         ))
+        macro_order = {m: i for i, m in enumerate(ordered_unique(taxonomy[macro_col].astype(str).str.strip()))}
 
         macro_stats: Dict[str, dict] = {}
         for meso in self.delta.index:
@@ -119,6 +122,7 @@ class DeltaAnalyzer:
             n = max(s["cell_count"], 1)
             records.append({
                 "macro": macro,
+                "macro_order": macro_order.get(macro, -1),
                 f"{l1}_leads": s["leads1"],
                 f"{l2}_leads": s["leads2"],
                 "ties": s["ties"],
@@ -146,6 +150,7 @@ class DeltaAnalyzer:
             taxonomy[macro_col].astype(str).str.strip(),
         ))
         macro_of = {meso: meso_to_macro.get(str(meso)) for meso in self.delta.index}
+        macro_order = {m: i for i, m in enumerate(ordered_unique(taxonomy[macro_col].astype(str).str.strip()))}
 
         records = []
         for period in self.delta.columns:
@@ -168,6 +173,7 @@ class DeltaAnalyzer:
                 records.append({
                     "period": period,
                     "macro": macro,
+                    "macro_order": macro_order.get(macro, -1),
                     f"{l1}_leads": s["leads1"],
                     f"{l2}_leads": s["leads2"],
                     "ties": s["ties"],
@@ -309,39 +315,33 @@ def plot_dominance_map(
     return fig
 
 
-# Qualitative palette for up to 10 macro areas (matplotlib "tab10" hex values),
-# used only when plot_delta_trend's optional by_macro overlay is requested and
-# use_tab10=True is passed explicitly.
-_MACRO_PALETTE = [
-    "#1f77b4", "#ff7f0e", "#2ca02c", "#d62728", "#9467bd",
-    "#8c564b", "#e377c2", "#7f7f7f", "#bcbd22", "#17becf",
-]
+def _macro_positions(by_macro: pd.DataFrame) -> Dict[str, int]:
+    """Map each macro name in ``by_macro`` to its 0-based ontology position.
 
-# Sample points into hgh.viz.figure.DEFAULT_COLORSCALES, one per macro (in the
-# same 1-indexed order the HGH heatmaps assign them). The default 0.75 sample
-# collides for macros that share a colorscale family in that list (3 Greens /
-# 7 YlGn / 10 BuGn; 1 Blues / 9 PuBu; 2 Reds / 8 YlOrRd all read as nearly the
-# same hue at 0.75) -- these points are chosen so each of the 10 stays a
-# recognizable member of its real HGH color family while remaining visually
-# distinct from the others in a 10-line trend chart.
-_TOOLKIT_SAMPLE_POINTS = [0.75, 0.75, 0.85, 0.75, 0.75, 0.75, 0.35, 0.35, 0.35, 0.45]
-
-
-def _toolkit_macro_color(macro_num: int) -> str:
-    """The same colorscale family hgh.viz.figure assigns this macro index,
-    sampled at a point chosen to stay distinct from any colliding sibling."""
-    from hgh.viz.figure import DEFAULT_COLORSCALES, _sample_colorscale_color
-
-    i = (macro_num - 1) % len(DEFAULT_COLORSCALES)
-    point = _TOOLKIT_SAMPLE_POINTS[i % len(_TOOLKIT_SAMPLE_POINTS)]
-    rgb = _sample_colorscale_color(DEFAULT_COLORSCALES[i], point)
-    r, g, b = (int(v) for v in rgb.strip("rgb()").split(","))
-    return f"#{r:02x}{g:02x}{b:02x}"
+    Reads the ``macro_order`` column DeltaAnalyzer.dominance_by_macro()/
+    dominance_by_macro_period() write (taken from the taxonomy's own row
+    order -- agnostic to what the categories are named or how many there
+    are). Falls back to alphabetical order if that column is missing (e.g.
+    a CSV saved before this column existed) -- degrades gracefully rather
+    than erroring, though colors/order then won't match the HGH heatmaps
+    until the source is regenerated with a current hgh.
+    """
+    if "macro_order" in by_macro.columns:
+        order = by_macro.drop_duplicates("macro").set_index("macro")["macro_order"]
+        return {str(k): int(v) for k, v in order.items()}
+    macros = sorted(by_macro["macro"].unique())
+    return {m: i for i, m in enumerate(macros)}
 
 
-def _rgba(hex_color: str, alpha: float) -> str:
-    hex_color = hex_color.lstrip("#")
-    r, g, b = (int(hex_color[i:i + 2], 16) for i in (0, 2, 4))
+def _rgba(color: str, alpha: float) -> str:
+    """Add an alpha channel to a "#rrggbb" or "rgb(r, g, b)" color string
+    (hgh.palette.color_for_position returns the latter)."""
+    color = color.strip()
+    if color.startswith("#"):
+        hex_color = color.lstrip("#")
+        r, g, b = (int(hex_color[i:i + 2], 16) for i in (0, 2, 4))
+    else:
+        r, g, b = (int(float(v)) for v in color.strip("rgb()").split(","))
     return f"rgba({r},{g},{b},{alpha})"
 
 
@@ -373,14 +373,13 @@ def plot_delta_trend(
 
     use_tab10:
         Only relevant when by_macro is given. Default False draws each
-        macro line in the same colorscale family hgh.viz.figure uses for
-        that macro in the HGH heatmaps (tuned to stay distinguishable
-        across all 10 -- see _TOOLKIT_SAMPLE_POINTS), so this chart matches
-        the rest of the toolkit's macro color identity. True instead uses
-        the flatly-categorical "tab10" palette, which separates all 10
-        lines more strongly at the cost of matching nothing else in the
-        toolkit -- switch to it if a particular by_macro overlay is hard to
-        read with the toolkit-matched colors.
+        macro line in hgh.palette's identity color for that macro's
+        ontology position -- the same color the HGH heatmaps use for it
+        (see hgh.palette.color_for_position). True instead uses the
+        flatly-categorical "tab10" palette, which separates many lines more
+        strongly at the cost of matching nothing else in the toolkit --
+        switch to it if a particular by_macro overlay is hard to read with
+        the toolkit-matched colors.
     """
     from plotly.subplots import make_subplots
 
@@ -397,22 +396,18 @@ def plot_delta_trend(
     )
 
     if by_macro is not None:
-        def _macro_num(m: str) -> int:
-            try:
-                return int(m.split(" ", 1)[0])
-            except ValueError:
-                return 0
-        # Color assignment follows ascending macro number regardless of draw order,
-        # so it stays stable even though traces are added in reverse (see below).
-        macros_ascending = sorted(by_macro["macro"].unique(), key=_macro_num)
+        positions = _macro_positions(by_macro)
+        # Color assignment follows ascending ontology position regardless of draw
+        # order, so it stays stable even though traces are added in reverse (see below).
+        macros_ascending = sorted(by_macro["macro"].unique(), key=lambda m: positions.get(m, 0))
         if use_tab10:
-            color_of = {m: _MACRO_PALETTE[i % len(_MACRO_PALETTE)] for i, m in enumerate(macros_ascending)}
+            color_of = {m: TAB10_PALETTE[positions.get(m, 0) % len(TAB10_PALETTE)] for m in macros_ascending}
         else:
-            color_of = {m: _toolkit_macro_color(_macro_num(m)) for m in macros_ascending}
+            color_of = {m: color_for_position(positions.get(m, 0)) for m in macros_ascending}
 
         # Plotly renders this legend bottom-up relative to trace insertion order,
-        # so traces are added highest-number-first to read 1..10 top-to-bottom.
-        macros = sorted(by_macro["macro"].unique(), key=_macro_num, reverse=True)
+        # so traces are added highest-position-first to read in ontology order top-to-bottom.
+        macros = sorted(by_macro["macro"].unique(), key=lambda m: positions.get(m, 0), reverse=True)
         for macro in macros:
             sub = by_macro[by_macro["macro"] == macro].sort_values("period")
             color = color_of[macro]
@@ -582,12 +577,6 @@ def plot_combined_mean_delta_grid(
     rows, cols = _grid_shape(len(labels))
     fig = make_subplots(rows=rows, cols=cols, subplot_titles=labels, shared_xaxes=True, vertical_spacing=0.12, horizontal_spacing=0.06)
 
-    def _macro_num(m: str) -> int:
-        try:
-            return int(m.split(" ", 1)[0])
-        except ValueError:
-            return 0
-
     for i, label in enumerate(labels):
         r, c = divmod(i, cols)
         r, c = r + 1, c + 1
@@ -599,11 +588,12 @@ def plot_combined_mean_delta_grid(
 
         if show_macro:
             by_macro = entry["by_macro"]
-            macros_ascending = sorted(by_macro["macro"].unique(), key=_macro_num)
+            positions = _macro_positions(by_macro)
+            macros_ascending = sorted(by_macro["macro"].unique(), key=lambda m: positions.get(m, 0))
             if use_tab10:
-                color_of = {m: _MACRO_PALETTE[j % len(_MACRO_PALETTE)] for j, m in enumerate(macros_ascending)}
+                color_of = {m: TAB10_PALETTE[positions.get(m, 0) % len(TAB10_PALETTE)] for m in macros_ascending}
             else:
-                color_of = {m: _toolkit_macro_color(_macro_num(m)) for m in macros_ascending}
+                color_of = {m: color_for_position(positions.get(m, 0)) for m in macros_ascending}
             # Unlike plot_delta_trend's shared-legendgroup case, this figure's
             # per-macro legendgroups render in the same order traces are added,
             # so draw ascending to read 1..10 top-to-bottom (verified empirically).

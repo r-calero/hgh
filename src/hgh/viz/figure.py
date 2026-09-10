@@ -9,6 +9,12 @@ import pandas as pd
 import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 
+from hgh.palette import (
+    DEFAULT_COLORSCALES,
+    color_for_position,
+    sample_colorscale_color as _sample_colorscale_color,
+)
+
 
 # -- default visual configuration --
 
@@ -60,12 +66,6 @@ DEFAULT_FIGURE_CONFIG: Dict = {
     "detail_link": None,        # URL/path opened on click; also triggers legend injection
 }
 
-DEFAULT_COLORSCALES = [
-    "Blues", "Reds", "Greens", "Purples", "Oranges",
-    "Greys", "YlGn", "YlOrRd", "PuBu", "BuGn",
-]
-
-
 # -- internal data structures --
 
 @dataclass
@@ -77,6 +77,13 @@ class _TraceSpec:
     label_color: Optional[str] = None
     accent_color: Optional[str] = None
     row_label_color: Optional[str] = None
+    # This macro's tuned identity color (hgh.palette.color_for_position),
+    # always populated by the caller regardless of label_color/accent_color/
+    # row_label_color -- those three decide *whether* a color shows up
+    # somewhere (macro title, accent bar, row labels); this is *what* color,
+    # kept in one place so a legend or other fallback never has to re-derive
+    # it (and risk falling back to an untuned flat sample of .colorscale).
+    identity_color: Optional[str] = None
 
 
 @dataclass
@@ -85,17 +92,7 @@ class _MacroRowData:
     row_labels: List[str]
     z_list: List[pd.DataFrame]
     colorscale: str
-
-
-# -- overview helpers --
-
-def _sample_colorscale_color(colorscale: str, val: float = 0.75) -> str:
-    """Return a CSS color sampled at ``val`` from a named Plotly colorscale."""
-    try:
-        import plotly.colors as pc
-        return pc.sample_colorscale(colorscale, [val])[0]
-    except Exception:
-        return "#888888"
+    identity_color: Optional[str] = None
 
 
 def _build_overview_script(
@@ -317,6 +314,7 @@ class StackedHeatmapFigure:
         label_color: Optional[str] = None,
         accent_color: Optional[str] = None,
         row_label_color: Optional[str] = None,
+        identity_color: Optional[str] = None,
         preserve_nan: bool = False,
     ) -> None:
         """
@@ -367,7 +365,7 @@ class StackedHeatmapFigure:
         self._traces.append(_TraceSpec(
             name=name, rows=rows, z=z_arr, colorscale=colorscale,
             label_color=label_color, accent_color=accent_color,
-            row_label_color=row_label_color,
+            row_label_color=row_label_color, identity_color=identity_color,
         ))
         self._fig = None
 
@@ -570,7 +568,7 @@ class StackedHeatmapFigure:
     def _legend_entries(self) -> List[Tuple[str, str]]:
         """Return (macro_name, css_color) pairs for the HTML legend."""
         return [
-            (t.name, t.accent_color or _sample_colorscale_color(t.colorscale))
+            (t.name, t.accent_color or t.identity_color or _sample_colorscale_color(t.colorscale))
             for t in self._traces
         ]
 
@@ -665,6 +663,7 @@ class ComparisonHeatmapFigure:
         row_labels: Sequence[str],
         z_list: Sequence[pd.DataFrame],
         colorscale: str,
+        identity_color: Optional[str] = None,
     ) -> None:
         """Add one macro-level row with one DataFrame per column."""
         if len(z_list) != len(self.column_labels):
@@ -678,6 +677,7 @@ class ComparisonHeatmapFigure:
                 row_labels=list(row_labels),
                 z_list=[df.copy() for df in z_list],
                 colorscale=str(colorscale),
+                identity_color=identity_color,
             )
         )
         self._fig = None
@@ -836,10 +836,11 @@ class ComparisonHeatmapFigure:
             if cfg.get("y_tickfont_size"):
                 tickfont["size"] = cfg["y_tickfont_size"]
             if color_row_labels_by_macro:
-                # Always the row's true per-macro identity colorscale (self._rows[...].colorscale),
+                # Always the row's true per-macro identity color (self._rows[...].identity_color),
                 # never the possibly-overridden cell colorscale (c_colorscale/column_cfg) -- same
                 # source the macro name annotation already uses, so the two stay in parity.
-                tickfont["color"] = _sample_colorscale_color(self._rows[row - 1].colorscale)
+                row_data = self._rows[row - 1]
+                tickfont["color"] = row_data.identity_color or _sample_colorscale_color(row_data.colorscale)
             if tickfont:
                 row_y_kw["tickfont"] = tickfont
             fig.update_yaxes(**row_y_kw, row=row, col=1)
@@ -936,7 +937,7 @@ class ComparisonHeatmapFigure:
                     xanchor="left", yanchor=yanchor,
                     align="center" if orientation == "vertical" else "left",
                     xshift=colorbar_thickness + label_gap,
-                    font=dict(size=label_fs, color=_sample_colorscale_color(row_data.colorscale)),
+                    font=dict(size=label_fs, color=row_data.identity_color or _sample_colorscale_color(row_data.colorscale)),
                 )
 
             # Single delta colorbar spanning the full vertical range.
@@ -996,7 +997,7 @@ class ComparisonHeatmapFigure:
                     xanchor="left", yanchor=yanchor,
                     align="center" if orientation == "vertical" else "left",
                     xshift=colorbar_thickness + label_gap,
-                    font=dict(size=label_fs, color=_sample_colorscale_color(row_data.colorscale)),
+                    font=dict(size=label_fs, color=row_data.identity_color or _sample_colorscale_color(row_data.colorscale)),
                 )
 
         self._fig = fig
@@ -1049,7 +1050,7 @@ class ComparisonHeatmapFigure:
     def _legend_entries(self) -> List[Tuple[str, str]]:
         """Return (macro_name, css_color) pairs for the HTML legend."""
         return [
-            (r.macro, _sample_colorscale_color(r.colorscale))
+            (r.macro, r.identity_color or _sample_colorscale_color(r.colorscale))
             for r in self._rows
         ]
 
@@ -1249,6 +1250,7 @@ def plot_hierarchical_heatmap(
     if len(scales) < len(all_macros):
         scales = (scales * ((len(all_macros) // len(scales)) + 1))[: len(all_macros)]
     macro_to_cs = {m: scales[i % len(scales)] for i, m in enumerate(all_macros)}
+    macro_to_color = {m: color_for_position(i, colorscales=scales) for i, m in enumerate(all_macros)}
 
     # First pass: resolve each macro's row block once, shared by both value modes.
     macro_subs: Dict[str, pd.DataFrame] = {}
@@ -1359,7 +1361,8 @@ def plot_hierarchical_heatmap(
     color_row_labels_by_macro = bool(cfg.get("color_row_labels_by_macro", False))
 
     for macro, sub in macro_subs.items():
-        row_label_color = _sample_colorscale_color(macro_to_cs.get(macro, scales[0])) if color_row_labels_by_macro else None
+        identity_color = macro_to_color.get(macro)
+        row_label_color = identity_color if color_row_labels_by_macro else None
         if relative_mode:
             fig_builder.add_heatmap(
                 name=macro,
@@ -1367,9 +1370,10 @@ def plot_hierarchical_heatmap(
                 z=log_subs[macro].values,
                 colorscale=relative_colorscale,
                 invert_display_order=True,
-                label_color=_sample_colorscale_color(macro_to_cs.get(macro, scales[0])),
-                accent_color=_sample_colorscale_color(macro_to_cs.get(macro, scales[0])),
+                label_color=identity_color,
+                accent_color=identity_color,
                 row_label_color=row_label_color,
+                identity_color=identity_color,
                 preserve_nan=True,
             )
         else:
@@ -1384,6 +1388,7 @@ def plot_hierarchical_heatmap(
                 label_color=row_label_color,
                 accent_color=row_label_color,
                 row_label_color=row_label_color,
+                identity_color=identity_color,
             )
 
     fig = fig_builder.build()
@@ -1489,6 +1494,7 @@ def plot_hierarchical_heatmap_comparison(
     if len(scales) < len(all_macros):
         scales = (scales * ((len(all_macros) // len(scales)) + 1))[: len(all_macros)]
     macro_to_cs = {m: scales[i % len(scales)] for i, m in enumerate(all_macros)}
+    macro_to_color = {m: color_for_position(i, colorscales=scales) for i, m in enumerate(all_macros)}
 
     years_list = [str(y) for y in years] if years is not None else None
 
@@ -1535,7 +1541,10 @@ def plot_hierarchical_heatmap_comparison(
         if all(df.empty for df in z_list) and hide_empty_macros:
             continue
 
-        fig_builder.add_macro_row(macro, available, z_list, macro_to_cs.get(macro, scales[0]))
+        fig_builder.add_macro_row(
+            macro, available, z_list, macro_to_cs.get(macro, scales[0]),
+            identity_color=macro_to_color.get(macro),
+        )
 
     if not fig_builder._rows:
         raise RuntimeError("No data to display after filtering")
