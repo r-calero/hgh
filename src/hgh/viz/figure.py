@@ -55,6 +55,7 @@ DEFAULT_FIGURE_CONFIG: Dict = {
     "hide_row_labels": False,   # suppress y-axis tick labels; auto-shrinks left margin
     "hide_colorbar": False,     # suppress colorbars on all traces
     "hide_macro_labels": False, # skip right-side macro name annotations
+    "color_row_labels_by_macro": False,  # tint each meso row's tick label with its macro's color (default black)
     "static_plot": False,       # write HTML with staticPlot:true (non-interactive)
     "detail_link": None,        # URL/path opened on click; also triggers legend injection
 }
@@ -75,6 +76,7 @@ class _TraceSpec:
     colorscale: str
     label_color: Optional[str] = None
     accent_color: Optional[str] = None
+    row_label_color: Optional[str] = None
 
 
 @dataclass
@@ -314,6 +316,7 @@ class StackedHeatmapFigure:
         sort_rows_ascending: Optional[bool] = None,  # deprecated alias
         label_color: Optional[str] = None,
         accent_color: Optional[str] = None,
+        row_label_color: Optional[str] = None,
         preserve_nan: bool = False,
     ) -> None:
         """
@@ -326,6 +329,11 @@ class StackedHeatmapFigure:
         the accent bar drawn left of the row labels; used to keep the macro
         identity visible when the cell colorscale itself is shared across
         macros (e.g. a diverging value mode) instead of one scale per macro.
+
+        ``row_label_color`` tints this block's meso row tick labels (the
+        y-axis text itself, not the macro name annotation) -- independent of
+        label_color/accent_color, so it can be turned on in any value mode
+        without also triggering the accent bar or a recolored macro title.
 
         ``preserve_nan=True`` keeps NaN cells as gaps (not filled to zmin)
         instead of the default 0.0 fill  -  used when 0 is a meaningful value
@@ -359,6 +367,7 @@ class StackedHeatmapFigure:
         self._traces.append(_TraceSpec(
             name=name, rows=rows, z=z_arr, colorscale=colorscale,
             label_color=label_color, accent_color=accent_color,
+            row_label_color=row_label_color,
         ))
         self._fig = None
 
@@ -467,6 +476,12 @@ class StackedHeatmapFigure:
                         ticktext=[pad + r for r in t.rows],
                         row=idx + 1, col=1,
                     )
+
+            if t.row_label_color:
+                fig.update_yaxes(
+                    tickfont=dict(size=self.y_tickfont_size, color=t.row_label_color),
+                    row=idx + 1, col=1,
+                )
 
             axis_name = "yaxis" if idx == 0 else f"yaxis{idx + 1}"
             dom = getattr(fig.layout, axis_name).domain
@@ -814,10 +829,20 @@ class ComparisonHeatmapFigure:
         y_kw: dict = {"ticklabelposition": "outside", "ticks": ""}
         if cfg.get("y_ticklabel_standoff"):
             y_kw["ticklabelstandoff"] = cfg["y_ticklabel_standoff"]
-        if cfg.get("y_tickfont_size"):
-            y_kw["tickfont"] = {"size": cfg["y_tickfont_size"]}
+        color_row_labels_by_macro = bool(cfg.get("color_row_labels_by_macro", False))
         for row in range(1, n_macro_rows + 1):
-            fig.update_yaxes(**y_kw, row=row, col=1)
+            row_y_kw = dict(y_kw)
+            tickfont: dict = {}
+            if cfg.get("y_tickfont_size"):
+                tickfont["size"] = cfg["y_tickfont_size"]
+            if color_row_labels_by_macro:
+                # Always the row's true per-macro identity colorscale (self._rows[...].colorscale),
+                # never the possibly-overridden cell colorscale (c_colorscale/column_cfg) -- same
+                # source the macro name annotation already uses, so the two stay in parity.
+                tickfont["color"] = _sample_colorscale_color(self._rows[row - 1].colorscale)
+            if tickfont:
+                row_y_kw["tickfont"] = tickfont
+            fig.update_yaxes(**row_y_kw, row=row, col=1)
             for col in range(2, n_matrices + 1):
                 fig.update_yaxes(showticklabels=False, row=row, col=col)
 
@@ -1331,7 +1356,10 @@ def plot_hierarchical_heatmap(
         ),
     )
 
+    color_row_labels_by_macro = bool(cfg.get("color_row_labels_by_macro", False))
+
     for macro, sub in macro_subs.items():
+        row_label_color = _sample_colorscale_color(macro_to_cs.get(macro, scales[0])) if color_row_labels_by_macro else None
         if relative_mode:
             fig_builder.add_heatmap(
                 name=macro,
@@ -1341,6 +1369,7 @@ def plot_hierarchical_heatmap(
                 invert_display_order=True,
                 label_color=_sample_colorscale_color(macro_to_cs.get(macro, scales[0])),
                 accent_color=_sample_colorscale_color(macro_to_cs.get(macro, scales[0])),
+                row_label_color=row_label_color,
                 preserve_nan=True,
             )
         else:
@@ -1350,6 +1379,11 @@ def plot_hierarchical_heatmap(
                 z=sub.values,
                 colorscale=macro_to_cs.get(macro, scales[0]),
                 invert_display_order=True,
+                # Parity: if the row (meso) labels get tinted, the macro name
+                # annotation next to the block must match, not stay default.
+                label_color=row_label_color,
+                accent_color=row_label_color,
+                row_label_color=row_label_color,
             )
 
     fig = fig_builder.build()

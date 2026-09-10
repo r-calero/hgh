@@ -54,6 +54,8 @@ def build_hgh_incites_comparison(
     delta_range: Optional[tuple] = None,
     panel_range: Optional[tuple] = None,
     delta_symmetric_abs_max: bool = False,
+    panel_colorscale_override: Optional[str] = None,
+    color_row_labels_by_macro: bool = False,
     trace_level: str = "macro",
     period_start: Optional[str] = None,
     period_end: Optional[str] = None,
@@ -105,6 +107,24 @@ def build_hgh_incites_comparison(
         rest of the scale -- for that, cap the range manually via
         delta_range/panel_range instead (see relative_percentile for the
         percentile-capped approach used in relative_log mode).
+
+    color_row_labels_by_macro:
+        Tint each meso row's tick label with its macro area's true identity
+        color (the same one the macro name annotation already uses, even
+        under panel_colorscale_override) instead of the default black --
+        most useful exactly when panel_colorscale_override or a tight
+        delta_range/panel_range has made the per-macro cell colors no longer
+        distinguishable on their own.
+
+    panel_colorscale_override:
+        Force a single named Plotly colorscale (e.g. "RdBu_r") onto both
+        entities' panels, replacing the default per-macro sequential
+        palette (Blues/Reds/Greens/... one per macro area) -- useful in
+        raw/absolute mode to get a linear, shared diverging scale (e.g.
+        combined with panel_range=(0, 2) for a "world average = 1.0 sits at
+        the midpoint, capped at 2x" reading) instead of relative_log's
+        log-transformed version of the same idea. Has no effect in
+        relative_log mode, which already forces "RdBu_r".
     """
     left_df = load_incites_topics(
         left_path, entity_label=left_label, indicator=indicator,
@@ -173,6 +193,9 @@ def build_hgh_incites_comparison(
         if panel_range is None and normalization == "raw":
             panel_range = (0.0, float(bound))
 
+    if panel_colorscale_override is not None:
+        panel_colorscale = panel_colorscale_override
+
     return build_hgh_comparison(
         left_source=left_wb,
         right_source=right_wb,
@@ -191,6 +214,7 @@ def build_hgh_incites_comparison(
         row_level=ontology_level,
         leaf_level_in_data=ontology_level,
         value_field="count",
+        figure_overrides={"color_row_labels_by_macro": True} if color_row_labels_by_macro else None,
         period_start=period_start,
         period_end=period_end,
         out_html=out_html,

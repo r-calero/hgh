@@ -42,6 +42,11 @@ def build(
     export_matrix: Optional[Path] = typer.Option(
         None, "--export-matrix", help="Also save the normalized evolution matrix (meso x year) as CSV, e.g. for `hgh analytics delta`"
     ),
+    color_row_labels_by_macro: bool = typer.Option(
+        False, "--color-row-labels-by-macro/--no-color-row-labels-by-macro",
+        help="Tint each meso topic's row (tick) label with its macro area's color instead of the "
+             "default black. Purely cosmetic -- does not affect cell colors or values.",
+    ),
 ) -> None:
     """Build a single-entity HGH straight from an InCites Research Area export."""
     import pandas as pd
@@ -97,6 +102,8 @@ def build(
             f"of log{relative_log_base:g}(value / {relative_baseline:g}), symmetric around the "
             f"'{relative_baseline_label}' baseline)"
         )
+    if color_row_labels_by_macro:
+        figure_kwargs["color_row_labels_by_macro"] = True
 
     fig = plot_hierarchical_heatmap(
         evolution_matrix=mat,
@@ -185,6 +192,21 @@ def compare(
              "value, instead of the default bound (the largest raw indicator value seen in either entity). "
              "Still not outlier-resistant -- a single extreme small-sample topic will still stretch M.",
     ),
+    panel_colorscale: Optional[str] = typer.Option(
+        None,
+        help="Force a single named Plotly colorscale (e.g. 'RdBu_r') onto both panels, replacing the "
+             "default per-macro sequential palette. Has no effect in relative_log mode (already forces "
+             "RdBu_r). Combine with --normalization raw --panel-zmin --panel-zmax for a linear, capped, "
+             "shared diverging scale as an alternative to --value-mode relative_log.",
+    ),
+    color_row_labels_by_macro: bool = typer.Option(
+        False, "--color-row-labels-by-macro/--no-color-row-labels-by-macro",
+        help="Tint each meso topic's row (tick) label with its macro area's identity color instead "
+             "of the default black -- the macro name annotation already gets this treatment "
+             "automatically; this brings the row labels into parity with it. Most useful exactly "
+             "when --panel-colorscale or a tight --panel-zmin/--panel-zmax has made the per-macro "
+             "cell colors no longer distinguishable on their own.",
+    ),
     output: Optional[Path] = typer.Option(None, "-o", "--output", help="Output HTML path (omit to display in browser)"),
     period_start: Optional[str] = typer.Option(None, help="First year to include"),
     period_end: Optional[str] = typer.Option(None, help="Last year to include"),
@@ -225,6 +247,8 @@ def compare(
         panel_range=panel_range,
         delta_range=delta_range,
         delta_symmetric_abs_max=delta_symmetric_abs_max,
+        panel_colorscale_override=panel_colorscale,
+        color_row_labels_by_macro=color_row_labels_by_macro,
         period_start=period_start,
         period_end=period_end,
         out_html=output,
