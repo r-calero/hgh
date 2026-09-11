@@ -3,10 +3,10 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Tuple, Union
 
-import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
 
+from hgh.io.export import write_html
 from hgh.palette import TAB10_PALETTE, color_for_position, ordered_unique
 
 
@@ -463,8 +463,7 @@ def plot_delta_heatmap(
         colorbar_ticktext=[f"{ct2_label} +1", "-0.5", "0", "+0.5", f"{ct1_label} +1"],
         hovertemplate="<b>%{y}</b><br><b>%{x}</b><br>Delta: %{z:.3f}<extra></extra>",
     )
-    if output_path is not None:
-        fig.write_html(str(output_path), include_plotlyjs="cdn")
+    write_html(fig, output_path)
     return fig
 
 
@@ -497,8 +496,7 @@ def plot_dominance_map(
         colorbar_tickvals=[0, 0.5, 1], colorbar_ticktext=[ct2_label, "Tie", ct1_label],
         hovertemplate="<b>%{y}</b><br><b>%{x}</b><extra></extra>",
     )
-    if output_path is not None:
-        fig.write_html(str(output_path), include_plotlyjs="cdn")
+    write_html(fig, output_path)
     return fig
 
 
@@ -601,8 +599,7 @@ def plot_delta_trend(
     fig.update_yaxes(title_text="% of topics", range=[0, 100], row=2, col=1)
     fig.update_xaxes(title_text="Period", row=2, col=1)
 
-    if output_path is not None:
-        fig.write_html(str(output_path), include_plotlyjs="cdn")
+    write_html(fig, output_path)
     return fig
 
 
@@ -652,8 +649,7 @@ def plot_evolution_trend(
     fig.update_yaxes(title_text=y_title)
     fig.update_xaxes(title_text="Period")
 
-    if output_path is not None:
-        fig.write_html(str(output_path), include_plotlyjs="cdn")
+    write_html(fig, output_path)
     return fig
 
 
@@ -782,8 +778,7 @@ def plot_combined_mean_delta_grid(
             legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="center", x=0.5),
         )
 
-    if output_path is not None:
-        fig.write_html(str(output_path), include_plotlyjs="cdn")
+    write_html(fig, output_path)
     return fig
 
 
@@ -838,6 +833,5 @@ def plot_combined_share_grid(
         legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="center", x=0.5),
     )
 
-    if output_path is not None:
-        fig.write_html(str(output_path), include_plotlyjs="cdn")
+    write_html(fig, output_path)
     return fig

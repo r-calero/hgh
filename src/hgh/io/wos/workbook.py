@@ -8,6 +8,8 @@ from typing import Union
 
 import pandas as pd
 
+from hgh.periods import parse_period_range
+
 
 def indicators_to_workbook(
     output_xlsx: Union[str, Path],
@@ -48,7 +50,7 @@ def indicators_to_workbook(
         raise ValueError('At least one of production_stats_dir or impact_stats_dir must be provided.')
 
     output_xlsx = Path(output_xlsx)
-    start_year, end_year = _parse_period(period) if period else (None, None)
+    start_year, end_year = parse_period_range(period) if period else (None, None)
 
     with pd.ExcelWriter(output_xlsx, engine='openpyxl') as writer:
         if production_stats_dir:
@@ -60,13 +62,6 @@ def indicators_to_workbook(
                 df.to_excel(writer, sheet_name=f'{year}_c', index=False)
 
     return output_xlsx
-
-
-def _parse_period(period: str) -> tuple[int, int]:
-    parts = period.split('-')
-    if len(parts) != 2:
-        raise ValueError(f'period must be "start_year-end_year", got: {period!r}')
-    return int(parts[0]), int(parts[1])
 
 
 _WB_COLUMNS = ['topic', 'count', 'percent']

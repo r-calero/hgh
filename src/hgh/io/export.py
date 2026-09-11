@@ -39,6 +39,21 @@ def _flatten_rotated_annotations(fig: go.Figure) -> go.Figure:
     return flattened
 
 
+def write_html(fig: go.Figure, output_path, *, auto_open: bool = False) -> None:
+    """Save ``fig`` to ``output_path`` as an interactive HTML file that
+    references Plotly.js from a CDN rather than embedding the ~4MB library
+    inline (a ~10x smaller file, at the cost of needing internet to view
+    it) -- the single place this toolkit's figures get written to disk, so
+    every command produces the same kind of HTML file. No-op if
+    ``output_path`` is None; creates parent directories as needed.
+    """
+    if output_path is None:
+        return
+    output_path = Path(output_path)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    fig.write_html(str(output_path), include_plotlyjs="cdn", auto_open=auto_open)
+
+
 def export_matrices(
     matrices: List[pd.DataFrame],
     labels: List[str],
@@ -103,8 +118,7 @@ def export_figure(
             return Path(str(val))
         return None
 
-    if html_path is not None:
-        fig.write_html(str(html_path), auto_open=auto_open)
+    write_html(fig, html_path, auto_open=auto_open)
 
     static_jobs = {
         fmt: _resolve(cfg[fmt], fmt)

@@ -14,6 +14,7 @@ from hgh.io.csv_workbook import CSVEvolutionWorkbook
 from hgh.io.hierarchy import HierarchyIndex
 from hgh.io.incites.reader import OntologyLevel, load_incites_topics
 from hgh.main import build_hgh_comparison
+from hgh.periods import filter_period_rows
 
 
 def _comparison_figure_overrides(color_row_labels_by_macro: bool, macro_accent_strip: bool) -> Optional[dict]:
@@ -308,10 +309,7 @@ def evolution_trend(
         left_label: left_series.values,
         right_label: right_series.values,
     })
-    if period_start is not None:
-        df = df[df["period"].astype(str) >= str(period_start)]
-    if period_end is not None:
-        df = df[df["period"].astype(str) <= str(period_end)]
+    df = filter_period_rows(df, period_start, period_end)
     df = df.sort_values("period").reset_index(drop=True)
 
     df["ratio"] = df[left_label] / df[right_label]

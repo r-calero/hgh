@@ -9,6 +9,8 @@ import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 from scipy import stats
 
+from hgh.io.export import write_html
+
 
 class TemporalDynamicsAnalyzer:
     """Analyzes temporal dynamics in a CT evolution matrix."""
@@ -302,8 +304,7 @@ def plot_pivot_years(
     fig.update_yaxes(title_text="Active Mesos", row=1, col=1)
     fig.update_yaxes(title_text="Change", row=2, col=1)
 
-    if output_path is not None:
-        fig.write_html(str(output_path), include_plotlyjs="cdn")
+    write_html(fig, output_path)
     return fig
 
 
@@ -327,6 +328,5 @@ def plot_trend_distribution(
         yaxis_title="Count",
         height=400, width=800,
     )
-    if output_path is not None:
-        fig.write_html(str(output_path), include_plotlyjs="cdn")
+    write_html(fig, output_path)
     return fig

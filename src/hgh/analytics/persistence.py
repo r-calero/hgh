@@ -7,6 +7,8 @@ import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
 
+from hgh.io.export import write_html
+
 
 class PersistenceAnalyzer:
     """Analyzes persistence patterns in a CT evolution matrix."""
@@ -90,16 +92,10 @@ class PersistenceAnalyzer:
         )
 
     def _max_consecutive_true(self, mask: np.ndarray) -> int:
-        if not mask.any():
-            return 0
-        max_run = current_run = 0
-        for val in mask:
-            if val:
-                current_run += 1
-                max_run = max(max_run, current_run)
-            else:
-                current_run = 0
-        return max_run
+        """Longest run of consecutive True values in ``mask`` -- built on
+        _find_runs so there's one run-finding algorithm, not two."""
+        runs = self._find_runs(mask)
+        return max((end - start + 1 for start, end in runs), default=0)
 
     def _classify(
         self,
@@ -217,8 +213,7 @@ def plot_persistence_bands(
     if bands_df.empty:
         fig = go.Figure()
         fig.add_annotation(text="No bands detected", x=0.5, y=0.5, showarrow=False)
-        if output_path is not None:
-            fig.write_html(str(output_path), include_plotlyjs="cdn")
+        write_html(fig, output_path)
         return fig
 
     df = bands_df.head(top_n)
@@ -249,8 +244,7 @@ def plot_persistence_bands(
         width=1000,
         margin=dict(l=250, r=50, t=80, b=50),
     )
-    if output_path is not None:
-        fig.write_html(str(output_path), include_plotlyjs="cdn")
+    write_html(fig, output_path)
     return fig
 
 
@@ -278,6 +272,5 @@ def plot_classification_pie(
         title=dict(text=f"Classification Distribution: {ct_label}", x=0.5),
         height=500, width=600,
     )
-    if output_path is not None:
-        fig.write_html(str(output_path), include_plotlyjs="cdn")
+    write_html(fig, output_path)
     return fig

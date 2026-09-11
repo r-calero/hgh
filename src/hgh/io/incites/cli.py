@@ -7,6 +7,8 @@ from typing import Optional
 
 import typer
 
+from hgh.periods import trim_periods
+
 app = typer.Typer(help="InCites Research Area export processing.")
 
 
@@ -75,13 +77,7 @@ def build(
         kind="production",
         normalization_mode=normalization,
     )
-    if period_start is not None or period_end is not None:
-        cols = mat.columns.tolist()
-        if period_start is not None:
-            cols = [c for c in cols if str(c) >= str(period_start)]
-        if period_end is not None:
-            cols = [c for c in cols if str(c) <= str(period_end)]
-        mat = mat[cols]
+    mat = trim_periods(mat, period_start, period_end)
 
     if export_matrix is not None:
         export_matrix.parent.mkdir(parents=True, exist_ok=True)
