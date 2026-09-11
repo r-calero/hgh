@@ -74,6 +74,22 @@ def sample_colorscale_color(colorscale: str, val: float = 0.75) -> str:
         return "#888888"
 
 
+def to_hex(color: str) -> str:
+    """Convert a "#rrggbb" or "rgb(r, g, b)" color string to "#rrggbb" hex.
+
+    A no-op passthrough for values already in hex (e.g. TAB10_PALETTE).
+    Lossless: hex and "rgb(...)" are just two textual notations for the
+    same three 0-255 channel values, so this never changes what the color
+    actually is -- only its format, for consumers (like VOSviewer's JSON
+    network format) that require hex specifically.
+    """
+    color = color.strip()
+    if color.startswith("#"):
+        return color
+    r, g, b = (int(float(v)) for v in color.strip("rgb()").split(","))
+    return f"#{r:02x}{g:02x}{b:02x}"
+
+
 def colorscale_for_position(index: int, colorscales: Optional[Sequence[str]] = None) -> str:
     """The full sequential colorscale assigned to hierarchy position ``index``
     (0-based) -- used to paint HGH heatmap cells for that category."""
@@ -85,6 +101,7 @@ def color_for_position(
     index: int,
     colorscales: Optional[Sequence[str]] = None,
     use_tab10: bool = False,
+    as_hex: bool = False,
 ) -> str:
     """The single identity color for hierarchy position ``index`` (0-based) --
     used for row/tick labels, macro name annotations, accent bars, and
@@ -92,13 +109,19 @@ def color_for_position(
 
     use_tab10=True returns the flat categorical alternative instead (see
     TAB10_PALETTE) -- ignores ``colorscales`` since tab10 isn't colorscale-based.
+
+    as_hex=True converts the result to "#rrggbb" (see to_hex) -- for
+    consumers that require hex specifically (e.g. VOSviewer's JSON network
+    format); the color itself is unchanged, only its notation.
     """
     if use_tab10:
-        return TAB10_PALETTE[index % len(TAB10_PALETTE)]
-    scales = list(colorscales) if colorscales else DEFAULT_COLORSCALES
-    i = index % len(scales)
-    point = _SAMPLE_POINTS[i % len(_SAMPLE_POINTS)]
-    return sample_colorscale_color(scales[i], point)
+        color = TAB10_PALETTE[index % len(TAB10_PALETTE)]
+    else:
+        scales = list(colorscales) if colorscales else DEFAULT_COLORSCALES
+        i = index % len(scales)
+        point = _SAMPLE_POINTS[i % len(_SAMPLE_POINTS)]
+        color = sample_colorscale_color(scales[i], point)
+    return to_hex(color) if as_hex else color
 
 
 def ordered_unique(values: Sequence[str]) -> List[str]:

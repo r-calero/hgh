@@ -13,6 +13,7 @@ import pandas as pd
 
 from rich.progress import track
 
+from hgh.palette import color_for_position
 from hgh.periods import parse_period_range
 
 from hgh.io.wos.reader import parse_wos_file, parse_c1
@@ -25,21 +26,19 @@ _COUNTRY_THESAURUS: dict[str, str] = {
 
 # Sentinel used for "Not Classified" nodes (0 is not accepted by VOSviewer)
 _UNCLASSIFIED_CLUSTER = 1000
+_UNCLASSIFIED_COLOR = "#D9D9D9"
 
-# VOSviewer-compatible cluster colour palette (1000 = unclassified / Not Classified)
-VOS_CLUSTER_COLORS: dict[int, str] = {
-    1000: "#D9D9D9",
-    1:    "#1F5AA6",
-    2:    "#D62728",
-    3:    "#2E7D32",
-    4:    "#7B3294",
-    5:    "#E66101",
-    6:    "#555555",
-    7:    "#8A9A22",
-    8:    "#C51B7D",
-    9:    "#4C78A8",
-    10:   "#006D6F",
-}
+
+def _vos_cluster_colors(n_clusters: int = 10) -> dict[int, str]:
+    """VOSviewer cluster id -> hex color, drawn from hgh.palette's identity
+    color for the corresponding macro position (cluster N -> position N-1),
+    so a macro reads as the same color here and in the HGH heatmaps.
+    1000 (unclassified) always gets the fixed neutral gray -- it isn't a
+    real macro position, so it never goes through the palette.
+    """
+    colors = {c: color_for_position(c - 1, as_hex=True) for c in range(1, n_clusters + 1)}
+    colors[_UNCLASSIFIED_CLUSTER] = _UNCLASSIFIED_COLOR
+    return colors
 
 
 def _vos_config() -> dict:
@@ -47,7 +46,7 @@ def _vos_config() -> dict:
         'color_schemes': {
             'cluster_colors': [
                 {'cluster': cluster, 'color': color}
-                for cluster, color in VOS_CLUSTER_COLORS.items()
+                for cluster, color in _vos_cluster_colors().items()
             ]
         },
         'parameters': {
