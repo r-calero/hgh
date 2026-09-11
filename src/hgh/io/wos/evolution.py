@@ -10,6 +10,8 @@ import plotly.graph_objects as go
 import plotly.colors as pc
 from plotly.subplots import make_subplots
 
+from hgh.io.export import write_html
+
 # Phase annotations derived from typical WoS citation-topic coverage history
 _DEFAULT_PHASES = [
     {"x0": None, "x1": 1979, "label": "Latency",   "color": "rgba(200,200,200,0.15)"},
@@ -155,7 +157,7 @@ def plot_evolution(
 
     # -- Output ---------------------------------------------------------------
     if output_html is not None:
-        fig.write_html(str(output_html), auto_open=auto_open)
+        write_html(fig, output_html, auto_open=auto_open)
         return fig if return_figure else None
 
     return fig
@@ -306,7 +308,7 @@ def plot_evolution_comparison(
 
     # -- Output ----------------------------------------------------------------
     if output_html is not None:
-        fig.write_html(str(output_html), auto_open=auto_open)
+        write_html(fig, output_html, auto_open=auto_open)
         return fig if return_figure else None
 
     return fig

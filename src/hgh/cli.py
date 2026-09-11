@@ -27,6 +27,7 @@ import typer
 from rich.console import Console
 
 from hgh.analytics.cli import app as analytics_app
+from hgh.periods import trim_periods
 from hgh.io.wos.cli import app as wos_app
 from hgh.io.incites.cli import app as incites_app
 
@@ -80,13 +81,7 @@ def heatmap(
                 kind=kind,
                 normalization_mode=normalization,
             )
-            if period_start is not None or period_end is not None:
-                cols = mat.columns.tolist()
-                if period_start is not None:
-                    cols = [c for c in cols if str(c) >= str(period_start)]
-                if period_end is not None:
-                    cols = [c for c in cols if str(c) <= str(period_end)]
-                mat = mat[cols]
+            mat = trim_periods(mat, period_start, period_end)
 
         fig_title = title or f"{kind.title()} Evolution ({normalization})"
 
@@ -178,13 +173,7 @@ def heatmap_compare(
                 kind=measure_clean,
                 normalization_mode=normalization,
             )
-            if period_start is not None or period_end is not None:
-                cols = mat.columns.tolist()
-                if period_start is not None:
-                    cols = [c for c in cols if str(c) >= str(period_start)]
-                if period_end is not None:
-                    cols = [c for c in cols if str(c) <= str(period_end)]
-                mat = mat[cols]
+            mat = trim_periods(mat, period_start, period_end)
             matrices.append(mat)
         typer.echo(f"  [{lbl}] {mat.shape[0]} topics x {mat.shape[1]} periods")
 

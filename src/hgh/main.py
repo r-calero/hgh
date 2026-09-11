@@ -18,25 +18,9 @@ import plotly.graph_objects as go
 from hgh.io.workbook import EvolutionWorkbook, Kind
 from hgh.io.hierarchy import HierarchyIndex
 from hgh.io.csv_workbook import CSVEvolutionWorkbook, MultipleCSVEvolutionWorkbook
-from hgh.io.export import export_figure, export_matrices
+from hgh.io.export import export_figure, export_matrices, write_html
+from hgh.periods import trim_periods
 from hgh.viz.figure import plot_hierarchical_heatmap, plot_hierarchical_heatmap_comparison
-
-
-
-def _trim_periods(
-    mat: pd.DataFrame,
-    period_start: Optional[str],
-    period_end: Optional[str],
-) -> pd.DataFrame:
-    """Slice matrix columns to [period_start, period_end] (inclusive, string comparison)."""
-    if period_start is None and period_end is None:
-        return mat
-    cols = mat.columns.tolist()
-    if period_start is not None:
-        cols = [c for c in cols if str(c) >= str(period_start)]
-    if period_end is not None:
-        cols = [c for c in cols if str(c) <= str(period_end)]
-    return mat[cols]
 
 
 def _load_workbook(source: Union[str, Path, EvolutionWorkbook]) -> EvolutionWorkbook:
@@ -151,7 +135,7 @@ def build_hgh(
             hill_q=hill_q,
             hill_base=hill_base,
         )
-        mat = _trim_periods(mat, period_start, period_end)
+        mat = trim_periods(mat, period_start, period_end)
         matrices.append(mat)
         kind_labels.append(k)
 
@@ -548,7 +532,7 @@ def run_compare_analysis(
             plot_bgcolor="white", paper_bgcolor="white", height=420,
         )
         fig1.update_yaxes(gridcolor="rgba(0,0,0,0.06)")
-        fig1.write_html(str(out / "comparison_persist.html"))
+        write_html(fig1, out / "comparison_persist.html")
 
         TREND_ORDER = ["increasing", "stable", "decreasing"]
         TREND_COLORS = {"increasing": "#2ca02c", "stable": "#1f77b4", "decreasing": "#d62728"}
@@ -576,7 +560,7 @@ def run_compare_analysis(
             plot_bgcolor="white", paper_bgcolor="white", height=420,
         )
         fig2.update_yaxes(gridcolor="rgba(0,0,0,0.06)", range=[0, 105])
-        fig2.write_html(str(out / "comparison_trends.html"))
+        write_html(fig2, out / "comparison_trends.html")
 
     return result
 
@@ -695,7 +679,7 @@ def build_hgh_comparison(
             relative_baseline=relative_baseline,
             relative_log_base=relative_log_base,
         )
-        return _trim_periods(mat, period_start, period_end)
+        return trim_periods(mat, period_start, period_end)
 
     matrices = []
     labels = []
@@ -868,7 +852,7 @@ def build_hgh_multiple(
                 hill_q=hill_q,
                 hill_base=hill_base,
             )
-            matrices.append(_trim_periods(mat, period_start, period_end))
+            matrices.append(trim_periods(mat, period_start, period_end))
             label = unit_label if kinds is None else f"{unit_label}  -  {k.title()}"
             labels.append(label)
 

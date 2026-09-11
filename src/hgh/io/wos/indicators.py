@@ -13,6 +13,8 @@ import pandas as pd
 
 from rich.progress import track
 
+from hgh.periods import parse_period_range
+
 from hgh.io.wos.reader import parse_wos_file, parse_c1
 
 # Minimal country normalisation table (extend as needed)
@@ -308,9 +310,7 @@ def compute_indicators(
     for sub in ('stats', 'indicators', 'networks'):
         (output_dir / sub).mkdir(parents=True, exist_ok=True)
 
-    range_parts = period.split('-')
-    start_year = int(range_parts[0])
-    end_year = int(range_parts[1])
+    start_year, end_year = parse_period_range(period)
 
     records = [r for r in parse_wos_file(labeled_file) if r.get('UT') and r.get('PY')]
     print(f'{len(records):,} records loaded from {labeled_file}')
