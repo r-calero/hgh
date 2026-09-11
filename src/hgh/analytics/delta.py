@@ -10,6 +10,204 @@ import plotly.graph_objects as go
 from hgh.palette import TAB10_PALETTE, color_for_position, ordered_unique
 
 
+# ---- constants ----
+
+DIVERGING_COLORSCALE = [
+    [0.0, "#d73027"],
+    [0.25, "#fc8d59"],
+    [0.45, "#fee08b"],
+    [0.5, "#ffffbf"],
+    [0.55, "#d9ef8b"],
+    [0.75, "#91cf60"],
+    [1.0, "#1a9850"],
+]
+
+
+# ---- private helpers ----
+
+def _rgba(color: str, alpha: float) -> str:
+    """Add an alpha channel to a "#rrggbb" or "rgb(r, g, b)" color string
+    (hgh.palette.color_for_position returns the latter)."""
+    color = color.strip()
+    if color.startswith("#"):
+        hex_color = color.lstrip("#")
+        r, g, b = (int(hex_color[i:i + 2], 16) for i in (0, 2, 4))
+    else:
+        r, g, b = (int(float(v)) for v in color.strip("rgb()").split(","))
+    return f"rgba({r},{g},{b},{alpha})"
+
+
+def _macro_positions(by_macro: pd.DataFrame) -> Dict[str, int]:
+    """Map each macro name in ``by_macro`` to its 0-based ontology position.
+
+    Reads the ``macro_order`` column DeltaAnalyzer.dominance_by_macro()/
+    dominance_by_macro_period() write (taken from the taxonomy's own row
+    order -- agnostic to what the categories are named or how many there
+    are). Falls back to alphabetical order if that column is missing (e.g.
+    a CSV saved before this column existed) -- degrades gracefully rather
+    than erroring, though colors/order then won't match the HGH heatmaps
+    until the source is regenerated with a current hgh.
+    """
+    if "macro_order" in by_macro.columns:
+        order = by_macro.drop_duplicates("macro").set_index("macro")["macro_order"]
+        return {str(k): int(v) for k, v in order.items()}
+    macros = sorted(by_macro["macro"].unique())
+    return {m: i for i, m in enumerate(macros)}
+
+
+def _grid_shape(n: int) -> Tuple[int, int]:
+    """Prefer 2 rows for readability; widen columns as needed."""
+    if n <= 1:
+        return 1, max(n, 1)
+    rows = 2 if n > 2 else 1
+    cols = -(-n // rows)  # ceil division
+    return rows, cols
+
+
+def _rows_by_macro_ordered(
+    row_index: Sequence, taxonomy: pd.DataFrame, macro_col: str = "macro", meso_col: str = "meso",
+) -> List[Tuple[str, List[str]]]:
+    """Group ``row_index`` (meso topic names) into ``(macro, [meso, ...])``
+    pairs, in taxonomy ontology order, preserving each meso's relative
+    order within its macro -- the row grouping plot_delta_heatmap/
+    plot_dominance_map need to build one StackedHeatmapFigure block per
+    macro. Works even if row_index isn't already macro-contiguous."""
+    meso_to_macro = dict(zip(
+        taxonomy[meso_col].astype(str).str.strip(),
+        taxonomy[macro_col].astype(str).str.strip(),
+    ))
+    macro_order_list = ordered_unique(taxonomy[macro_col].astype(str).str.strip())
+    groups: Dict[str, List[str]] = {m: [] for m in macro_order_list}
+    for r in row_index:
+        m = meso_to_macro.get(str(r))
+        if m is None:
+            continue
+        groups.setdefault(m, []).append(str(r))
+    return [(m, groups[m]) for m in macro_order_list if groups.get(m)]
+
+
+def _stacked_flat_heatmap(
+    matrix: pd.DataFrame,
+    taxonomy: Optional[pd.DataFrame],
+    macro_col: str,
+    meso_col: str,
+    *,
+    title: str,
+    colorscale,
+    zmin: float,
+    zmax: float,
+    colorbar_title: str,
+    colorbar_tickvals: Sequence[float],
+    colorbar_ticktext: Sequence[str],
+    hovertemplate: str,
+) -> go.Figure:
+    """
+    Build plot_delta_heatmap/plot_dominance_map's figure via
+    StackedHeatmapFigure -- the same builder the HGH build/compare figures
+    use -- instead of a hand-rolled go.Heatmap, so this toolkit has exactly
+    one place that knows how to lay out a hierarchical grid heatmap.
+
+    taxonomy given: one StackedHeatmapFigure block per macro area, so each
+    macro's row labels can be tinted with its true identity color the same
+    way HGH build/compare already do (StackedHeatmapFigure supports this
+    natively via row_label_color; a single shared y-axis can't, since
+    Plotly only colors a whole axis's tick font at once, not per tick).
+
+    taxonomy=None: a single unnamed block covering every row -- the
+    fallback for when there's no macro grouping to color by. Still routed
+    through StackedHeatmapFigure (rather than a bespoke go.Heatmap) so its
+    square-cell/tick-font sizing applies here too, for free.
+
+    All blocks share the same colorscale/zmin/zmax (delta and dominance
+    each use one scale across all macros, unlike the HGH heatmaps' one
+    colorscale per macro), so with more than one block, StackedHeatmapFigure's
+    default per-block colorbar would just repeat the same legend under
+    every macro. Built with hide_colorbar=True to suppress all of them,
+    then one shared colorbar reinstated on the last trace, spanning the
+    whole figure. A single block already gets exactly one colorbar for
+    free, so this step is skipped in that case.
+
+    Macro names use the class's own "auto" label_orientation (vertical
+    when a block is too short to fit the name horizontally, same as HGH
+    build/compare) and label_color=<the block's identity color>, so they
+    read the same way there. Rotated (vertical) annotations don't
+    rasterize correctly in Kaleido's static PNG/webp/tiff export (a Kaleido
+    bug, confirmed with a minimal repro against plain StackedHeatmapFigure
+    output, unrelated to anything specific to this function) -- but do
+    export fine to PDF/SVG (vector formats). hgh.io.export.export_figure
+    works around this itself for raster formats, so it isn't this
+    function's concern.
+
+    Each macro block also gets accent_color=<its own row_label_color> --
+    the same thin identity-colored bar StackedHeatmapFigure already draws
+    between the row labels and the cells for the HGH heatmaps, via
+    ticklabelstandoff clearing room for it next to the axis.
+    """
+    from hgh.viz.figure import StackedHeatmapFigure
+
+    x_labels = [str(c) for c in matrix.columns]
+
+    if taxonomy is not None:
+        groups = _rows_by_macro_ordered(matrix.index, taxonomy, macro_col, meso_col)
+        macro_order_list = ordered_unique(taxonomy[macro_col].astype(str).str.strip())
+        position_of = {m: i for i, m in enumerate(macro_order_list)}
+        colors = {m: color_for_position(position_of.get(m, 0)) for m, _ in groups}
+    else:
+        groups = [("", [str(r) for r in matrix.index])]
+        colors = {"": None}
+
+    # Plotly's y-axis automargin (on by default, and StackedHeatmapFigure
+    # never turns it off) silently widens the left margin at render time
+    # when the configured one is too small for the row label text -- but
+    # _compute_width() already sized the figure assuming the *configured*
+    # margin, so that widening eats into the cell area instead of the
+    # figure growing to fit, squashing cells narrower than they are tall.
+    # Pinning margin.l generously enough up front (longest label's width
+    # plus room for the accent bar/standoff) keeps automargin a no-op.
+    y_tickfont_size = 10
+    longest_label = max((len(str(r)) for r in matrix.index), default=0)
+    margin_l = max(150, int(longest_label * y_tickfont_size * 0.65) + 60)
+
+    builder = StackedHeatmapFigure(
+        title=title, x_labels=x_labels,
+        hide_colorbar=len(groups) > 1,
+        hide_macro_labels=taxonomy is None,
+        vertical_spacing=0.0,
+        zmin=zmin, zmax=zmax,
+        colorbar_title=colorbar_title,
+        colorbar_tickvals=list(colorbar_tickvals),
+        colorbar_ticktext=list(colorbar_ticktext),
+        y_tickfont_size=y_tickfont_size,
+        cell_height_px=16,
+        margin=dict(l=margin_l, r=240, t=150, b=40),
+    )
+    for macro, rows in groups:
+        sub = matrix.loc[rows]
+        color = colors[macro]
+        builder.add_heatmap(
+            name=macro, row_labels=rows, z=sub.values,
+            colorscale=colorscale,
+            row_label_color=color, accent_color=color, label_color=color,
+        )
+    fig = builder.build()
+
+    if len(groups) > 1 and fig.data:
+        fig.data[-1].update(
+            showscale=True,
+            colorbar=dict(
+                title=dict(text=colorbar_title),
+                tickvals=list(colorbar_tickvals), ticktext=list(colorbar_ticktext),
+                thickness=16, x=1.02, outlinewidth=0,
+                y=0.5, yanchor="middle", len=0.9,
+            ),
+        )
+    for trace in fig.data:
+        trace.update(hovertemplate=hovertemplate)
+    return fig
+
+
+# ---- DeltaAnalyzer ----
+
 class DeltaAnalyzer:
     """Analyzes cell-by-cell differences between two CT evolution matrices."""
 
@@ -225,160 +423,7 @@ class DeltaAnalyzer:
         return pd.DataFrame(records)
 
 
-# ---- visualization ----
-
-DIVERGING_COLORSCALE = [
-    [0.0, "#d73027"],
-    [0.25, "#fc8d59"],
-    [0.45, "#fee08b"],
-    [0.5, "#ffffbf"],
-    [0.55, "#d9ef8b"],
-    [0.75, "#91cf60"],
-    [1.0, "#1a9850"],
-]
-
-
-def _row_label_margin_l(row_labels: Sequence[str], char_px: float = 6.5, pad_px: int = 20, minimum_px: int = 150, strip_px: int = 0) -> int:
-    """Left margin (px) wide enough for the longest ``row_labels`` entry.
-
-    plot_delta_heatmap/plot_dominance_map pin this explicitly (rather than
-    a flat default plus Plotly's automargin) so the plot area's actual
-    rendered width always matches what the accent-strip shapes were
-    computed against -- automargin silently widens the margin at render
-    time when a flat default is too small for the label text, which shifts
-    the plot area without moving the shapes (computed ahead of render), the
-    root cause of a past strip-vs-row misalignment bug. ``strip_px``, when
-    given, reserves extra room so the accent strip doesn't overlap the tail
-    of the label text.
-    """
-    longest = max((len(str(r)) for r in row_labels), default=0)
-    return max(minimum_px, longest * char_px + pad_px + strip_px)
-
-
-def _row_tickfont_size(row_height_px: float) -> int:
-    """Y tick label font size that fits within ``row_height_px`` without
-    Plotly silently dropping labels it can't fit (the row-skipping bug a
-    flat/default tick font size caused once rows got this tight)."""
-    return max(6, min(10, int(row_height_px * 0.85)))
-
-
-def _accent_bar_width_px(row_height_px: float) -> int:
-    """Accent-strip bar width, scaled to the row height so it reads as the
-    same thin sliver-relative-to-a-row that StackedHeatmapFigure's HGH
-    accent bar is (10px against its ~16px+ row height) -- a flat 10px looks
-    chunky once rows are shorter than that."""
-    return max(3, round(row_height_px * 0.6))
-
-
-# Square cells (matching StackedHeatmapFigure's cell_height_px=16 default)
-# rather than a fixed total figure height regardless of row count -- a flat
-# height made rows shorter than they are wide (wide rectangles) once there
-# were ~300+ of them, and made the tick font/accent bar sizing above (which
-# assumes a comfortable row height) fight against a cramped one.
-_CELL_PX = 16
-_AXIS_GAP_PX = 2    # gap between the accent strip and the heatmap cells
-_LABEL_GAP_PX = 4   # gap between the accent strip and the row label text
-
-
-def _flat_heatmap_geometry(
-    n_rows: int, n_cols: int, row_labels: Sequence[str], *, has_strip: bool,
-    margin_r: int = 100, margin_t: int = 100, margin_b: int = 50,
-) -> dict:
-    """Shared square-cell sizing for plot_delta_heatmap/plot_dominance_map:
-    figure width/height, y tick font size, accent bar width, the
-    ticklabelstandoff needed to clear room for the strip next to the axis,
-    and the left margin wide enough for the standoff plus the longest label."""
-    tickfont_size = _row_tickfont_size(_CELL_PX)
-    accent_width_px = _accent_bar_width_px(_CELL_PX)
-    standoff_px = (_AXIS_GAP_PX + accent_width_px + _LABEL_GAP_PX) if has_strip else 0
-    margin_l = (
-        _row_label_margin_l(row_labels, char_px=tickfont_size * 0.6, strip_px=standoff_px)
-        if has_strip else 200
-    )
-    return dict(
-        fig_width=int(margin_l + margin_r + n_cols * _CELL_PX),
-        height=int(margin_t + margin_b + n_rows * _CELL_PX),
-        margin_l=margin_l, margin_r=margin_r, margin_t=margin_t, margin_b=margin_b,
-        tickfont_size=tickfont_size,
-        accent_width_px=accent_width_px,
-        standoff_px=standoff_px,
-    )
-
-
-def _macro_accent_shapes(
-    row_index: Sequence,
-    taxonomy: pd.DataFrame,
-    macro_col: str = "macro",
-    meso_col: str = "meso",
-    plot_area_px: int = 700,
-    accent_width_px: int = 10,
-    axis_gap_px: int = 2,
-):
-    """
-    Build the shapes needed to draw a macro-identity accent strip flush
-    against a flat (non-HGH) heatmap's cells, immediately left of the axis:
-    ``plot_delta_heatmap`` and ``plot_dominance_map`` show all meso rows on
-    one shared y-axis, so (unlike the HGH heatmaps, which stack one y-axis
-    per macro block) their row *labels* can't be tinted individually --
-    Plotly only colors a whole axis's tick font at once. A solid-color
-    strip sidesteps that by drawing one small rectangle per row next to
-    its label, instead of tinting the label text itself. Each rectangle
-    gets its own solid color, using the same hgh.palette position-based
-    colors as everywhere else in the toolkit.
-
-    Drawn as one fig.add_shape() rectangle per row, positioned with
-    xref="paper" and yref="y" (the heatmap's own categorical y-axis, using
-    the row's 0-based serial position -- the same coordinate system Plotly
-    places the heatmap cells in). Tying the strip to the real data axis
-    this way, one shape per row, is what guarantees it lines up 1:1 with
-    the row labels -- unlike drawing it as a second heatmap trace in its
-    own subplot column, which relies on two independently-specified
-    categorical axes staying in sync and doesn't.
-
-    Sitting the strip here (rather than further out past the row labels)
-    needs the row labels pushed out of its way first, via the y-axis's
-    ``ticklabelstandoff`` -- Plotly renders categorical y tick labels
-    right-aligned with only a tiny, fixed gap before the axis regardless of
-    how wide the margin is, so without that standoff anything drawn here
-    overlaps the label text. Callers must set
-    ``yaxis.ticklabelstandoff = axis_gap_px + accent_width_px + <label gap>``
-    (see plot_delta_heatmap/plot_dominance_map) and size the left margin
-    for the standoff plus the longest label (see ``_row_label_margin_l``).
-
-    ``plot_area_px`` must be the actual rendered plot area width (figure
-    width minus left/right margins), since Plotly's xref="paper" unit is a
-    fraction of that, measured from the axis -- pass the wrong value and
-    the strip renders at the wrong x position. Callers must also pin the
-    y-axis's left margin (``automargin=False``, explicit ``margin.l``) so
-    Plotly doesn't silently widen the plot area past what was assumed here.
-
-    Returns the list of shape dicts, ready to extend fig.layout.shapes.
-    """
-    meso_to_macro = dict(zip(
-        taxonomy[meso_col].astype(str).str.strip(),
-        taxonomy[macro_col].astype(str).str.strip(),
-    ))
-    macro_order_list = ordered_unique(taxonomy[macro_col].astype(str).str.strip())
-    position_of = {m: i for i, m in enumerate(macro_order_list)}
-
-    macro_names = [meso_to_macro.get(str(r), "Unknown") for r in row_index]
-    colors = [color_for_position(position_of.get(m, 0)) for m in macro_names]
-
-    # Position relative to the axis (paper x=0): x1 is the strip's inner
-    # edge (closest to the cells), x0 its outer edge (closest to the labels).
-    x1 = -axis_gap_px / max(plot_area_px, 1)
-    x0 = -(axis_gap_px + accent_width_px) / max(plot_area_px, 1)
-    shapes = []
-    for i, color in enumerate(colors):
-        shapes.append(dict(
-            type="rect", xref="paper", yref="y",
-            x0=x0, x1=x1,
-            y0=i - 0.5, y1=i + 0.5,
-            fillcolor=color, line_width=0,
-            layer="above",
-        ))
-    return shapes
-
+# ---- visualization: HGH-style heatmaps ----
 
 def plot_delta_heatmap(
     delta_matrix: pd.DataFrame,
@@ -391,78 +436,33 @@ def plot_delta_heatmap(
     meso_col: str = "meso",
 ) -> go.Figure:
     """
-    Create an interactive delta heatmap.
+    Create an interactive delta heatmap, via StackedHeatmapFigure (the same
+    builder the HGH build/compare figures use).
 
     taxonomy:
-        Optional. When given, adds a narrow macro-identity accent strip to
-        the left of the heatmap (one solid color per row, from
-        hgh.palette), since this heatmap's 326-odd rows share a single
-        y-axis and so -- unlike the HGH heatmaps -- can't have their row
-        *labels* individually tinted. Left as None (default), no strip is
-        drawn and the left margin stays a flat 200px. When given, the strip
-        sits flush against the cells (immediately left of the axis, same
-        as the HGH heatmaps' accent bar reads relative to their own cells),
-        with the row labels pushed further left to clear room for it.
-
-    Cells are square (``_CELL_PX``, matching StackedHeatmapFigure's own
-    default cell size) rather than the figure being capped at a flat total
-    height regardless of row/column count -- the latter made cells wide
-    rectangles once there were ~300+ rows sharing a fixed height, and made
-    the tick font/accent bar sizing fight against a cramped row height.
-    This means the figure's pixel size now follows the data shape, and can
-    get tall with many rows (as the HGH heatmaps already do).
+        Optional. When given, builds the figure as one stacked block per
+        macro area instead of a single unnamed block covering every row,
+        so each macro's row labels can be tinted with its true identity
+        color and set off from the cells with a thin identity-colored bar
+        -- Plotly can't tint individual ticks on a shared axis, only the
+        whole axis at once, which is why earlier versions of this figure
+        used a separate accent-strip shape instead. All macro blocks share
+        the same delta colorscale (unlike the HGH heatmaps' one colorscale
+        per macro), so the per-block colorbars StackedHeatmapFigure would
+        otherwise draw are suppressed in favor of one shared colorbar,
+        same as this figure always showed.
     """
     if title is None:
         title = f"Delta Heatmap: {ct1_label} - {ct2_label}"
 
-    n_rows = len(delta_matrix.index)
-    n_cols = len(delta_matrix.columns)
-    row_labels = [str(r) for r in delta_matrix.index]
-
-    main_heatmap = go.Heatmap(
-        z=delta_matrix.values,
-        x=[str(c) for c in delta_matrix.columns],
-        y=row_labels,
-        colorscale=DIVERGING_COLORSCALE,
-        zmin=-1, zmax=1,
-        colorbar=dict(
-            title=f"({ct1_label} - {ct2_label})",
-            tickvals=[-1, -0.5, 0, 0.5, 1],
-            ticktext=[f"{ct2_label} +1", "-0.5", "0", "+0.5", f"{ct1_label} +1"],
-        ),
+    fig = _stacked_flat_heatmap(
+        delta_matrix, taxonomy, macro_col, meso_col,
+        title=title, colorscale=DIVERGING_COLORSCALE, zmin=-1, zmax=1,
+        colorbar_title=f"({ct1_label} - {ct2_label})",
+        colorbar_tickvals=[-1, -0.5, 0, 0.5, 1],
+        colorbar_ticktext=[f"{ct2_label} +1", "-0.5", "0", "+0.5", f"{ct1_label} +1"],
         hovertemplate="<b>%{y}</b><br><b>%{x}</b><br>Delta: %{z:.3f}<extra></extra>",
     )
-
-    geo = _flat_heatmap_geometry(n_rows, n_cols, row_labels, has_strip=taxonomy is not None)
-
-    fig = go.Figure(data=main_heatmap)
-    yaxis_kw = dict(
-        title="Meso Topic", autorange="reversed",
-        tickfont=dict(size=geo["tickfont_size"]),
-    )
-    if taxonomy is not None:
-        # Pin the margin so it matches what the accent-strip shapes below
-        # were computed against -- see _flat_heatmap_geometry.
-        yaxis_kw["automargin"] = False
-        yaxis_kw["ticklabelstandoff"] = geo["standoff_px"]
-    fig.update_layout(
-        xaxis=dict(title="Period", tickangle=45, side="top"),
-        yaxis=yaxis_kw,
-    )
-
-    fig.update_layout(
-        title=dict(text=title, x=0.5),
-        height=geo["height"], width=geo["fig_width"],
-        margin=dict(l=geo["margin_l"], r=geo["margin_r"], t=geo["margin_t"], b=geo["margin_b"]),
-    )
-    if taxonomy is not None:
-        plot_area_px = geo["fig_width"] - geo["margin_l"] - geo["margin_r"]
-        shapes = _macro_accent_shapes(
-            delta_matrix.index, taxonomy, macro_col, meso_col,
-            plot_area_px=plot_area_px, accent_width_px=geo["accent_width_px"],
-            axis_gap_px=_AXIS_GAP_PX,
-        )
-        fig.update_layout(shapes=shapes)
     if output_path is not None:
         fig.write_html(str(output_path), include_plotlyjs="cdn")
     return fig
@@ -478,94 +478,31 @@ def plot_dominance_map(
     meso_col: str = "meso",
 ) -> go.Figure:
     """
-    Create a categorical dominance map.
+    Create a categorical dominance map, via StackedHeatmapFigure (the same
+    builder the HGH build/compare figures use).
 
-    taxonomy: see plot_delta_heatmap -- same optional macro-identity accent
-    strip, for the same reason (one shared y-axis across all rows).
+    taxonomy: see plot_delta_heatmap -- same optional per-macro stacked
+    build (one block per macro, real per-block row label colors and accent
+    bars, one shared colorbar) instead of a single unnamed block covering
+    every row.
     """
-    n_rows = len(dominance_matrix.index)
-    n_cols = len(dominance_matrix.columns)
-    row_labels = [str(r) for r in dominance_matrix.index]
-
+    title = f"Dominance Map: {ct1_label} vs {ct2_label}"
     z_normalized = (dominance_matrix.values + 1) / 2
-    colorscale = [[0.0, "#e41a1c"], [0.5, "#f0f0f0"], [1.0, "#4daf4a"]]
+    normalized_matrix = pd.DataFrame(z_normalized, index=dominance_matrix.index, columns=dominance_matrix.columns)
 
-    main_heatmap = go.Heatmap(
-        z=z_normalized,
-        x=[str(c) for c in dominance_matrix.columns],
-        y=row_labels,
-        colorscale=colorscale,
-        zmin=0, zmax=1,
-        colorbar=dict(
-            title="Dominance",
-            tickvals=[0, 0.5, 1],
-            ticktext=[ct2_label, "Tie", ct1_label],
-        ),
+    fig = _stacked_flat_heatmap(
+        normalized_matrix, taxonomy, macro_col, meso_col,
+        title=title, colorscale=[[0.0, "#e41a1c"], [0.5, "#f0f0f0"], [1.0, "#4daf4a"]], zmin=0, zmax=1,
+        colorbar_title="Dominance",
+        colorbar_tickvals=[0, 0.5, 1], colorbar_ticktext=[ct2_label, "Tie", ct1_label],
         hovertemplate="<b>%{y}</b><br><b>%{x}</b><extra></extra>",
     )
-
-    geo = _flat_heatmap_geometry(n_rows, n_cols, row_labels, has_strip=taxonomy is not None)
-
-    fig = go.Figure(data=main_heatmap)
-    yaxis_kw = dict(
-        title="Meso Topic", autorange="reversed",
-        tickfont=dict(size=geo["tickfont_size"]),
-    )
-    if taxonomy is not None:
-        yaxis_kw["automargin"] = False
-        yaxis_kw["ticklabelstandoff"] = geo["standoff_px"]
-    fig.update_layout(
-        xaxis=dict(title="Period", tickangle=45, side="top"),
-        yaxis=yaxis_kw,
-    )
-
-    fig.update_layout(
-        title=dict(text=f"Dominance Map: {ct1_label} vs {ct2_label}", x=0.5),
-        height=geo["height"], width=geo["fig_width"],
-        margin=dict(l=geo["margin_l"], r=geo["margin_r"], t=geo["margin_t"], b=geo["margin_b"]),
-    )
-    if taxonomy is not None:
-        plot_area_px = geo["fig_width"] - geo["margin_l"] - geo["margin_r"]
-        shapes = _macro_accent_shapes(
-            dominance_matrix.index, taxonomy, macro_col, meso_col,
-            plot_area_px=plot_area_px, accent_width_px=geo["accent_width_px"],
-            axis_gap_px=_AXIS_GAP_PX,
-        )
-        fig.update_layout(shapes=shapes)
     if output_path is not None:
         fig.write_html(str(output_path), include_plotlyjs="cdn")
     return fig
 
 
-def _macro_positions(by_macro: pd.DataFrame) -> Dict[str, int]:
-    """Map each macro name in ``by_macro`` to its 0-based ontology position.
-
-    Reads the ``macro_order`` column DeltaAnalyzer.dominance_by_macro()/
-    dominance_by_macro_period() write (taken from the taxonomy's own row
-    order -- agnostic to what the categories are named or how many there
-    are). Falls back to alphabetical order if that column is missing (e.g.
-    a CSV saved before this column existed) -- degrades gracefully rather
-    than erroring, though colors/order then won't match the HGH heatmaps
-    until the source is regenerated with a current hgh.
-    """
-    if "macro_order" in by_macro.columns:
-        order = by_macro.drop_duplicates("macro").set_index("macro")["macro_order"]
-        return {str(k): int(v) for k, v in order.items()}
-    macros = sorted(by_macro["macro"].unique())
-    return {m: i for i, m in enumerate(macros)}
-
-
-def _rgba(color: str, alpha: float) -> str:
-    """Add an alpha channel to a "#rrggbb" or "rgb(r, g, b)" color string
-    (hgh.palette.color_for_position returns the latter)."""
-    color = color.strip()
-    if color.startswith("#"):
-        hex_color = color.lstrip("#")
-        r, g, b = (int(hex_color[i:i + 2], 16) for i in (0, 2, 4))
-    else:
-        r, g, b = (int(float(v)) for v in color.strip("rgb()").split(","))
-    return f"rgba({r},{g},{b},{alpha})"
-
+# ---- visualization: trend lines ----
 
 def plot_delta_trend(
     dominance_by_period: pd.DataFrame,
@@ -751,15 +688,6 @@ def combine_dominance_data(inputs: Dict[str, Union[str, Path]]) -> Dict[str, dic
 
         out[label] = {"by_period": by_period, "by_macro": by_macro, "ct1_label": ct1_label, "ct2_label": ct2_label}
     return out
-
-
-def _grid_shape(n: int) -> Tuple[int, int]:
-    """Prefer 2 rows for readability; widen columns as needed."""
-    if n <= 1:
-        return 1, max(n, 1)
-    rows = 2 if n > 2 else 1
-    cols = -(-n // rows)  # ceil division
-    return rows, cols
 
 
 def plot_combined_mean_delta_grid(

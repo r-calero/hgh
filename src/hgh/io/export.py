@@ -20,6 +20,24 @@ _PAPER_SIZES_IN: Dict[str, Tuple[float, Optional[float]]] = {
 
 _STATIC_FORMATS = {"pdf", "svg", "png", "tiff", "eps", "webp"}
 
+# Kaleido's raster backends (png/webp/tiff) silently fail to rasterize
+# rotated (textangle != 0) annotations -- macro-name labels on tall HGH
+# heatmaps often are rotated 90 degrees when their block is too short to
+# fit the name horizontally. Vector formats (pdf/svg/eps) render them
+# correctly, so only raster exports need the workaround below.
+_RASTER_FORMATS = {"png", "webp", "tiff"}
+
+
+def _flatten_rotated_annotations(fig: go.Figure) -> go.Figure:
+    """Return a copy of ``fig`` with every rotated annotation's textangle
+    reset to 0, for a raster export -- see _RASTER_FORMATS. Left as-is if
+    there's nothing rotated, and never mutates the caller's figure."""
+    if not any(getattr(a, "textangle", 0) for a in fig.layout.annotations):
+        return fig
+    flattened = go.Figure(fig)
+    flattened.update_annotations(textangle=0)
+    return flattened
+
 
 def export_matrices(
     matrices: List[pd.DataFrame],
@@ -101,8 +119,15 @@ def export_figure(
                 "kaleido is required for static export (PDF/SVG/PNG).\n"
                 "Install it with:  pip install hgh[export]"
             )
+        raster_fig = None
         for fmt, out_path in static_jobs.items():
-            if out_path is not None:
+            if out_path is None:
+                continue
+            if fmt in _RASTER_FORMATS:
+                if raster_fig is None:
+                    raster_fig = _flatten_rotated_annotations(fig)
+                raster_fig.write_image(str(out_path), width=w_px, height=h_px, scale=1)
+            else:
                 fig.write_image(str(out_path), width=w_px, height=h_px, scale=1)
 
     if html_path is None and not static_jobs and show:

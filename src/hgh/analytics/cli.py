@@ -173,13 +173,13 @@ def delta(
              "the flatly-categorical tab10 palette instead -- separates the 10 lines "
              "more strongly, at the cost of matching nothing else in the toolkit.",
     ),
-    macro_accent_strip: bool = typer.Option(
-        False, "--macro-accent-strip/--no-macro-accent-strip",
-        help="Add a narrow macro-identity color strip to the left of delta_heatmap.html "
-             "and dominance_map.html. Both show all meso rows on one shared y-axis, so "
-             "unlike the HGH heatmaps their row labels can't be tinted individually -- "
-             "this draws macro identity as a solid-color strip column instead. Requires "
-             "--taxonomy. Off by default; existing outputs are unchanged either way.",
+    color_row_labels_by_macro: bool = typer.Option(
+        False, "--color-row-labels-by-macro/--no-color-row-labels-by-macro",
+        help="Build delta_heatmap.html and dominance_map.html as one stacked block per "
+             "macro area (same as 'hgh incites build/compare') instead of one heatmap "
+             "sharing a single y-axis for all rows, so each macro's row labels can be "
+             "tinted with its true identity color. Requires --taxonomy. Off by default; "
+             "existing outputs are unchanged either way.",
     ),
 ) -> None:
     """Delta analysis between two CT evolution matrices."""
@@ -228,19 +228,19 @@ def delta(
     elif by_macro_trend:
         typer.echo("  --by-macro-trend requires --taxonomy; skipping the by-macro trend outputs.")
 
-    if macro_accent_strip and taxonomy is None:
-        typer.echo("  --macro-accent-strip requires --taxonomy; skipping the accent strip.")
-    strip_taxonomy = tax_df if (macro_accent_strip and taxonomy is not None) else None
+    if color_row_labels_by_macro and taxonomy is None:
+        typer.echo("  --color-row-labels-by-macro requires --taxonomy; skipping it.")
+    row_label_taxonomy = tax_df if (color_row_labels_by_macro and taxonomy is not None) else None
 
     plot_delta_heatmap(
         analyzer.delta, ct1_label, ct2_label, output / "delta_heatmap.html",
-        taxonomy=strip_taxonomy, macro_col=macro_col, meso_col=meso_col,
+        taxonomy=row_label_taxonomy, macro_col=macro_col, meso_col=meso_col,
     )
     typer.echo(f"  saved: {output / 'delta_heatmap.html'}")
 
     plot_dominance_map(
         analyzer.dominance, ct1_label, ct2_label, output / "dominance_map.html",
-        taxonomy=strip_taxonomy, macro_col=macro_col, meso_col=meso_col,
+        taxonomy=row_label_taxonomy, macro_col=macro_col, meso_col=meso_col,
     )
     typer.echo(f"  saved: {output / 'dominance_map.html'}")
 
