@@ -152,26 +152,35 @@ def evolution(
     title: str = typer.Option("Citation Evolution", help="Chart title"),
     no_phases: bool = typer.Option(False, "--no-phases", help="Disable phase shading (Latency/Emergence/Expansion)"),
     auto_open: bool = typer.Option(False, help="Open HTML in browser after saving"),
+    pdf: bool = typer.Option(False, help="Also export a PDF alongside the HTML (same file stem). Requires -o/--output and `pip install hgh[export]`."),
+    png: bool = typer.Option(False, help="Also export a PNG."),
+    svg: bool = typer.Option(False, help="Also export an SVG."),
+    paper: Optional[str] = typer.Option(None, help="Paper size preset for static export, e.g. 'a4-landscape', 'letter'. Default: the figure's own pixel size."),
+    dpi: int = typer.Option(150, help="DPI used together with --paper to compute pixel dimensions."),
 ) -> None:
     """Visualise a local-evolution CSV: annual citations, cumulative growth and active topics."""
     from hgh.io.wos.evolution import plot_evolution
+    from hgh.io.export import build_static_export_cfg, export_figure
+
+    if (pdf or png or svg) and output is None:
+        typer.echo("Error: --pdf/--png/--svg require -o/--output (static export needs a file stem to name from).")
+        raise typer.Exit(1)
 
     try:
         fig = plot_evolution(
             data=stats_file,
             title=title,
             show_phases=not no_phases,
-            output_html=output,
-            auto_open=auto_open,
-            return_figure=output is None,
+            output_html=None,
+            return_figure=True,
         )
     except (ValueError, FileNotFoundError) as exc:
         typer.echo(str(exc))
         raise typer.Exit(1)
 
-    if output is None:
-        fig.show()
-    else:
+    export_cfg = build_static_export_cfg(pdf=pdf, png=png, svg=svg, paper=paper, dpi=dpi)
+    export_figure(fig, export_cfg, html_path=output, auto_open=auto_open, show=output is None)
+    if output is not None:
         typer.echo(f"  saved: {output}")
 
 
@@ -185,10 +194,16 @@ def evolution_compare(
                                           help="Output HTML path (omit to open in browser)"),
     title: str = typer.Option("Citation Evolution  -  Comparison", help="Chart title"),
     auto_open: bool = typer.Option(False, help="Open HTML in browser after saving"),
+    pdf: bool = typer.Option(False, help="Also export a PDF alongside the HTML (same file stem). Requires -o/--output and `pip install hgh[export]`."),
+    png: bool = typer.Option(False, help="Also export a PNG."),
+    svg: bool = typer.Option(False, help="Also export an SVG."),
+    paper: Optional[str] = typer.Option(None, help="Paper size preset for static export, e.g. 'a4-landscape', 'letter'. Default: the figure's own pixel size."),
+    dpi: int = typer.Option(150, help="DPI used together with --paper to compute pixel dimensions."),
 ) -> None:
     """Compare N citation-evolution series on a shared timeline (normalised citations,
     active topics, and annual growth rate). Repeat --source / --label for each corpus."""
     from hgh.io.wos.evolution import plot_evolution_comparison
+    from hgh.io.export import build_static_export_cfg, export_figure
 
     if len(source) != len(label):
         typer.echo(f"Error: {len(source)} --source(s) but {len(label)} --label(s). They must match.")
@@ -197,21 +212,23 @@ def evolution_compare(
     if len(source) < 2:
         typer.echo("Error: provide at least 2 --source files to compare.")
         raise typer.Exit(1)
+    if (pdf or png or svg) and output is None:
+        typer.echo("Error: --pdf/--png/--svg require -o/--output (static export needs a file stem to name from).")
+        raise typer.Exit(1)
 
     try:
         fig = plot_evolution_comparison(
             sources=source,
             labels=label,
             title=title,
-            output_html=output,
-            auto_open=auto_open,
-            return_figure=output is None,
+            output_html=None,
+            return_figure=True,
         )
     except (ValueError, FileNotFoundError) as exc:
         typer.echo(str(exc))
         raise typer.Exit(1)
 
-    if output is None:
-        fig.show()
-    else:
+    export_cfg = build_static_export_cfg(pdf=pdf, png=png, svg=svg, paper=paper, dpi=dpi)
+    export_figure(fig, export_cfg, html_path=output, auto_open=auto_open, show=output is None)
+    if output is not None:
         typer.echo(f"  saved: {output}")

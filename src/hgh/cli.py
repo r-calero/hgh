@@ -54,18 +54,28 @@ def heatmap(
     row_level: str = typer.Option("meso", help="Row-level grouping column"),
     auto_open: bool = typer.Option(False, help="Open HTML in browser after saving"),
     filter_zero_rows: bool = typer.Option(True, "--filter-zero-rows/--no-filter-zero-rows", help="Exclude rows that are all zero"),
+    pdf: bool = typer.Option(False, help="Also export a PDF alongside the HTML (same file stem). Requires -o/--output and `pip install hgh[export]`."),
+    png: bool = typer.Option(False, help="Also export a PNG."),
+    svg: bool = typer.Option(False, help="Also export an SVG."),
+    paper: Optional[str] = typer.Option(None, help="Paper size preset for static export, e.g. 'a4-landscape', 'letter', 'double-column'. Default: the figure's own pixel size."),
+    dpi: int = typer.Option(150, help="DPI used together with --paper to compute pixel dimensions."),
 ) -> None:
     """Build a Hierarchical Ego-Network Evolution Heatmap from a workbook and taxonomy."""
     import pandas as pd
     from hgh.io.workbook import EvolutionWorkbook
     from hgh.io.hierarchy import HierarchyIndex
+    from hgh.io.export import build_static_export_cfg, export_figure
     from hgh.viz.figure import plot_hierarchical_heatmap
 
     measure_clean = measure.strip().lower()
     if measure_clean not in {"production", "impact", "both"}:
         typer.echo("Error: --measure must be production, impact, or both.")
         raise typer.Exit(1)
+    if (pdf or png or svg) and output is None:
+        typer.echo("Error: --pdf/--png/--svg require -o/--output (static export needs a file stem to name from).")
+        raise typer.Exit(1)
     kinds = ["production", "impact"] if measure_clean == "both" else [measure_clean]
+    export_cfg = build_static_export_cfg(pdf=pdf, png=png, svg=svg, paper=paper, dpi=dpi)
 
     with _console.status("Loading workbook and taxonomy..."):
         hierarchy = HierarchyIndex.from_csv(str(taxonomy))
@@ -84,36 +94,25 @@ def heatmap(
             mat = trim_periods(mat, period_start, period_end)
 
         fig_title = title or f"{kind.title()} Evolution ({normalization})"
-
-        if output is None:
-            with _console.status(f"Rendering {kind} heatmap..."):
-                fig = plot_hierarchical_heatmap(
-                    evolution_matrix=mat,
-                    classification_df=classification_df,
-                    title=fig_title,
-                    macro_level=trace_level,
-                    meso_level=row_level,
-                    filter_zero_rows=filter_zero_rows,
-                    output_html=None,
-                    return_figure=True,
-                )
-            fig.show()
-        else:
+        out = None
+        if output is not None:
             out = output if measure_clean != "both" else output.with_name(
                 f"{output.stem}_{kind}{output.suffix}"
             )
-            with _console.status(f"Rendering {kind} heatmap..."):
-                plot_hierarchical_heatmap(
-                    evolution_matrix=mat,
-                    classification_df=classification_df,
-                    title=fig_title,
-                    macro_level=trace_level,
-                    meso_level=row_level,
-                    filter_zero_rows=filter_zero_rows,
-                    output_html=out,
-                    auto_open=auto_open,
-                    return_figure=False,
-                )
+
+        with _console.status(f"Rendering {kind} heatmap..."):
+            fig = plot_hierarchical_heatmap(
+                evolution_matrix=mat,
+                classification_df=classification_df,
+                title=fig_title,
+                macro_level=trace_level,
+                meso_level=row_level,
+                filter_zero_rows=filter_zero_rows,
+                output_html=None,
+                return_figure=True,
+            )
+        export_figure(fig, export_cfg, html_path=out, auto_open=auto_open, show=out is None)
+        if out is not None:
             typer.echo(f"  saved [{kind}]: {out}")
 
 
@@ -139,11 +138,17 @@ def heatmap_compare(
     filter_zero_rows: bool = typer.Option(True, "--filter-zero-rows/--no-filter-zero-rows",
                                           help="Exclude rows that are all zero"),
     auto_open: bool = typer.Option(False, help="Open HTML in browser after saving"),
+    pdf: bool = typer.Option(False, help="Also export a PDF alongside the HTML (same file stem). Requires -o/--output and `pip install hgh[export]`."),
+    png: bool = typer.Option(False, help="Also export a PNG."),
+    svg: bool = typer.Option(False, help="Also export an SVG."),
+    paper: Optional[str] = typer.Option(None, help="Paper size preset for static export, e.g. 'a4-landscape', 'letter', 'double-column'. Default: the figure's own pixel size."),
+    dpi: int = typer.Option(150, help="DPI used together with --paper to compute pixel dimensions."),
 ) -> None:
     """Compare N Hierarchical Ego-Network Evolution Heatmaps side-by-side."""
     import pandas as pd
     from hgh.io.workbook import EvolutionWorkbook
     from hgh.io.hierarchy import HierarchyIndex
+    from hgh.io.export import build_static_export_cfg, export_figure
     from hgh.viz.figure import plot_hierarchical_heatmap_comparison
 
     if len(source) != len(label):
@@ -151,6 +156,9 @@ def heatmap_compare(
         raise typer.Exit(1)
     if len(source) < 2:
         typer.echo("Error: provide at least 2 --source workbooks to compare.")
+        raise typer.Exit(1)
+    if (pdf or png or svg) and output is None:
+        typer.echo("Error: --pdf/--png/--svg require -o/--output (static export needs a file stem to name from).")
         raise typer.Exit(1)
 
     measure_clean = measure.strip().lower()
@@ -189,12 +197,11 @@ def heatmap_compare(
             meso_level=row_level,
             filter_zero_rows=filter_zero_rows,
             align_periods=align_periods,
-            output_html=output,
-            auto_open=auto_open,
-            return_figure=output is None,
+            output_html=None,
+            return_figure=True,
         )
 
-    if output is None:
-        fig.show()
-    else:
+    export_cfg = build_static_export_cfg(pdf=pdf, png=png, svg=svg, paper=paper, dpi=dpi)
+    export_figure(fig, export_cfg, html_path=output, auto_open=auto_open, show=output is None)
+    if output is not None:
         typer.echo(f"  saved: {output}")

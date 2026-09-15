@@ -18,6 +18,11 @@ def temporal(
     threshold: float = typer.Option(0.05, help="Active threshold"),
     pivot_threshold: float = typer.Option(20.0, help="Pivot threshold %"),
     wave_min: int = typer.Option(3, help="Min entries for wave"),
+    pdf: bool = typer.Option(False, help="Also export every figure this command produces as PDF (same file stem as its HTML)."),
+    png: bool = typer.Option(False, help="Also export every figure as PNG."),
+    svg: bool = typer.Option(False, help="Also export every figure as SVG."),
+    paper: Optional[str] = typer.Option(None, help="Paper size preset for static export, e.g. 'a4-landscape', 'letter'. Applies to all figures from this run. Default: each figure's own pixel size."),
+    dpi: int = typer.Option(150, help="DPI used together with --paper to compute pixel dimensions."),
 ) -> None:
     """Temporal dynamics analysis for a CT evolution matrix."""
     import pandas as pd
@@ -26,6 +31,13 @@ def temporal(
         plot_pivot_years,
         plot_trend_distribution,
     )
+    from hgh.io.export import build_static_export_cfg, export_figure
+
+    export_cfg = build_static_export_cfg(pdf=pdf, png=png, svg=svg, paper=paper, dpi=dpi)
+
+    def _export(fig, html_path: Path) -> None:
+        if export_cfg:
+            export_figure(fig, export_cfg, html_path=html_path, auto_open=False, show=False)
 
     output.mkdir(parents=True, exist_ok=True)
 
@@ -73,11 +85,13 @@ def temporal(
     pd.DataFrame([metrics]).to_csv(output / "aggregate_metrics.csv", index=False)
     typer.echo(f"  saved: {output / 'aggregate_metrics.csv'}")
 
-    plot_pivot_years(pivots, label, output / "pivot_years.html")
+    fig = plot_pivot_years(pivots, label, output / "pivot_years.html")
     typer.echo(f"  saved: {output / 'pivot_years.html'}")
+    _export(fig, output / "pivot_years.html")
 
-    plot_trend_distribution(trends, label, output / "trend_distribution.html")
+    fig = plot_trend_distribution(trends, label, output / "trend_distribution.html")
     typer.echo(f"  saved: {output / 'trend_distribution.html'}")
+    _export(fig, output / "trend_distribution.html")
 
     typer.echo("=" * 70)
     typer.echo("DONE")
@@ -92,6 +106,11 @@ def persist(
     threshold: float = typer.Option(0.05, help="Active threshold"),
     core_threshold: float = typer.Option(0.5, help="Core persistence threshold"),
     band_min_length: int = typer.Option(5, help="Minimum band length"),
+    pdf: bool = typer.Option(False, help="Also export every figure this command produces as PDF (same file stem as its HTML)."),
+    png: bool = typer.Option(False, help="Also export every figure as PNG."),
+    svg: bool = typer.Option(False, help="Also export every figure as SVG."),
+    paper: Optional[str] = typer.Option(None, help="Paper size preset for static export, e.g. 'a4-landscape', 'letter'. Applies to all figures from this run. Default: each figure's own pixel size."),
+    dpi: int = typer.Option(150, help="DPI used together with --paper to compute pixel dimensions."),
 ) -> None:
     """Persistence analysis for a CT evolution matrix."""
     import pandas as pd
@@ -100,6 +119,13 @@ def persist(
         plot_classification_pie,
         plot_persistence_bands,
     )
+    from hgh.io.export import build_static_export_cfg, export_figure
+
+    export_cfg = build_static_export_cfg(pdf=pdf, png=png, svg=svg, paper=paper, dpi=dpi)
+
+    def _export(fig, html_path: Path) -> None:
+        if export_cfg:
+            export_figure(fig, export_cfg, html_path=html_path, auto_open=False, show=False)
 
     output.mkdir(parents=True, exist_ok=True)
 
@@ -137,11 +163,13 @@ def persist(
     pd.DataFrame([metrics]).to_csv(output / "aggregate_metrics.csv", index=False)
     typer.echo(f"  saved: {output / 'aggregate_metrics.csv'}")
 
-    plot_persistence_bands(bands, label, output / "persistence_bands.html")
+    fig = plot_persistence_bands(bands, label, output / "persistence_bands.html")
     typer.echo(f"  saved: {output / 'persistence_bands.html'}")
+    _export(fig, output / "persistence_bands.html")
 
-    plot_classification_pie(summary, label, output / "classification_pie.html")
+    fig = plot_classification_pie(summary, label, output / "classification_pie.html")
     typer.echo(f"  saved: {output / 'classification_pie.html'}")
+    _export(fig, output / "classification_pie.html")
 
     typer.echo("=" * 70)
     typer.echo("DONE")
@@ -181,10 +209,22 @@ def delta(
              "tinted with its true identity color. Requires --taxonomy. Off by default; "
              "existing outputs are unchanged either way.",
     ),
+    pdf: bool = typer.Option(False, help="Also export every figure this command produces as PDF (same file stem as its HTML)."),
+    png: bool = typer.Option(False, help="Also export every figure as PNG."),
+    svg: bool = typer.Option(False, help="Also export every figure as SVG."),
+    paper: Optional[str] = typer.Option(None, help="Paper size preset for static export, e.g. 'a4-landscape', 'letter'. Applies to all figures from this run. Default: each figure's own pixel size."),
+    dpi: int = typer.Option(150, help="DPI used together with --paper to compute pixel dimensions."),
 ) -> None:
     """Delta analysis between two CT evolution matrices."""
     import pandas as pd
     from hgh.analytics.delta import DeltaAnalyzer, plot_delta_heatmap, plot_dominance_map, plot_delta_trend
+    from hgh.io.export import build_static_export_cfg, export_figure
+
+    export_cfg = build_static_export_cfg(pdf=pdf, png=png, svg=svg, paper=paper, dpi=dpi)
+
+    def _export(fig, html_path: Path) -> None:
+        if export_cfg:
+            export_figure(fig, export_cfg, html_path=html_path, auto_open=False, show=False)
 
     output.mkdir(parents=True, exist_ok=True)
 
@@ -232,27 +272,31 @@ def delta(
         typer.echo("  --color-row-labels-by-macro requires --taxonomy; skipping it.")
     row_label_taxonomy = tax_df if (color_row_labels_by_macro and taxonomy is not None) else None
 
-    plot_delta_heatmap(
+    fig = plot_delta_heatmap(
         analyzer.delta, ct1_label, ct2_label, output / "delta_heatmap.html",
         taxonomy=row_label_taxonomy, macro_col=macro_col, meso_col=meso_col,
     )
     typer.echo(f"  saved: {output / 'delta_heatmap.html'}")
+    _export(fig, output / "delta_heatmap.html")
 
-    plot_dominance_map(
+    fig = plot_dominance_map(
         analyzer.dominance, ct1_label, ct2_label, output / "dominance_map.html",
         taxonomy=row_label_taxonomy, macro_col=macro_col, meso_col=meso_col,
     )
     typer.echo(f"  saved: {output / 'dominance_map.html'}")
+    _export(fig, output / "dominance_map.html")
 
-    plot_delta_trend(by_period, ct1_label, ct2_label, output / "delta_trend.html")
+    fig = plot_delta_trend(by_period, ct1_label, ct2_label, output / "delta_trend.html")
     typer.echo(f"  saved: {output / 'delta_trend.html'}")
+    _export(fig, output / "delta_trend.html")
 
     if by_macro_period_df is not None:
-        plot_delta_trend(
+        fig = plot_delta_trend(
             by_period, ct1_label, ct2_label, output / "delta_trend_by_macro.html",
             by_macro=by_macro_period_df, use_tab10=tab10_colors,
         )
         typer.echo(f"  saved: {output / 'delta_trend_by_macro.html'}")
+        _export(fig, output / "delta_trend_by_macro.html")
 
     typer.echo("=" * 70)
     typer.echo("DONE")
@@ -274,6 +318,11 @@ def compare(
     row_level: str = typer.Option("meso", help="Row-level grouping column"),
     threshold: float = typer.Option(0.05, help="Active threshold"),
     core_threshold: float = typer.Option(0.5, help="Core persistence threshold"),
+    pdf: bool = typer.Option(False, help="Also export every figure this command produces as PDF (same file stem as its HTML)."),
+    png: bool = typer.Option(False, help="Also export every figure as PNG."),
+    svg: bool = typer.Option(False, help="Also export every figure as SVG."),
+    paper: Optional[str] = typer.Option(None, help="Paper size preset for static export, e.g. 'a4-landscape', 'letter'. Applies to all figures from this run. Default: each figure's own pixel size."),
+    dpi: int = typer.Option(150, help="DPI used together with --paper to compute pixel dimensions."),
 ) -> None:
     """Compare persistence and temporal dynamics across N corpora from their workbooks."""
     import pandas as pd
@@ -282,8 +331,11 @@ def compare(
     from rich.console import Console
     from hgh.io.workbook import EvolutionWorkbook
     from hgh.io.hierarchy import HierarchyIndex
+    from hgh.io.export import build_static_export_cfg, export_figure
     from hgh.analytics.persistence import PersistenceAnalyzer
     from hgh.analytics.temporal import TemporalDynamicsAnalyzer
+
+    export_cfg = build_static_export_cfg(pdf=pdf, png=png, svg=svg, paper=paper, dpi=dpi)
 
     if len(source) != len(label):
         typer.echo(f"Error: {len(source)} --source(s) but {len(label)} --label(s). They must match.")
@@ -386,7 +438,7 @@ def compare(
         height=420,
     )
     fig1.update_yaxes(gridcolor="rgba(0,0,0,0.06)")
-    fig1.write_html(str(output / "comparison_persist.html"))
+    export_figure(fig1, export_cfg, html_path=output / "comparison_persist.html", auto_open=False, show=False)
     typer.echo(f"  saved: {output / 'comparison_persist.html'}")
 
     # -- Chart 2: Trend direction distribution  -  stacked bar -------------------
@@ -430,7 +482,7 @@ def compare(
         height=420,
     )
     fig2.update_yaxes(gridcolor="rgba(0,0,0,0.06)", range=[0, 105])
-    fig2.write_html(str(output / "comparison_trends.html"))
+    export_figure(fig2, export_cfg, html_path=output / "comparison_trends.html", auto_open=False, show=False)
     typer.echo(f"  saved: {output / 'comparison_trends.html'}")
 
     typer.echo(f"\nOutput -> {output}")
@@ -457,11 +509,19 @@ def combined_trend(
     ),
     output: Path = typer.Option(..., "-o", "--output", help="Output HTML path for the mean-delta small multiples"),
     output_share: Path = typer.Option(..., "--output-share", help="Output HTML path for the share-of-topics-led small multiples"),
+    pdf: bool = typer.Option(False, help="Also export every figure this command produces as PDF (same file stem as its HTML)."),
+    png: bool = typer.Option(False, help="Also export every figure as PNG."),
+    svg: bool = typer.Option(False, help="Also export every figure as SVG."),
+    paper: Optional[str] = typer.Option(None, help="Paper size preset for static export, e.g. 'a4-landscape', 'letter'. Applies to all figures from this run. Default: each figure's own pixel size."),
+    dpi: int = typer.Option(150, help="DPI used together with --paper to compute pixel dimensions."),
 ) -> None:
     """Combine several already-run `hgh analytics delta` results into two small-multiples
     pages -- one indicator per panel, each with its own scale -- so multiple indicators'
     convergence can be compared side by side on one image instead of opening each separately."""
     from hgh.analytics.delta import combine_dominance_data, plot_combined_mean_delta_grid, plot_combined_share_grid
+    from hgh.io.export import build_static_export_cfg, export_figure
+
+    export_cfg = build_static_export_cfg(pdf=pdf, png=png, svg=svg, paper=paper, dpi=dpi)
 
     parsed: dict = {}
     for item in inputs:
@@ -474,9 +534,13 @@ def combined_trend(
     data = combine_dominance_data(parsed)
 
     output.parent.mkdir(parents=True, exist_ok=True)
-    plot_combined_mean_delta_grid(data, show_macro=show_macro, use_tab10=tab10_colors, output_path=output)
+    fig = plot_combined_mean_delta_grid(data, show_macro=show_macro, use_tab10=tab10_colors, output_path=output)
     typer.echo(f"  saved: {output}")
+    if export_cfg:
+        export_figure(fig, export_cfg, html_path=output, auto_open=False, show=False)
 
     output_share.parent.mkdir(parents=True, exist_ok=True)
-    plot_combined_share_grid(data, output_path=output_share)
+    fig = plot_combined_share_grid(data, output_path=output_share)
     typer.echo(f"  saved: {output_share}")
+    if export_cfg:
+        export_figure(fig, export_cfg, html_path=output_share, auto_open=False, show=False)

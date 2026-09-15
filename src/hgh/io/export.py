@@ -54,6 +54,35 @@ def write_html(fig: go.Figure, output_path, *, auto_open: bool = False) -> None:
     fig.write_html(str(output_path), include_plotlyjs="cdn", auto_open=auto_open)
 
 
+def build_static_export_cfg(
+    *,
+    pdf: bool = False,
+    png: bool = False,
+    svg: bool = False,
+    paper: Optional[str] = None,
+    dpi: int = 150,
+) -> Optional[dict]:
+    """Build an ``export_figure`` config dict from a CLI's
+    --pdf/--png/--svg/--paper/--dpi flags -- the shared translation from
+    "which static formats + page size did the user ask for" to the dict
+    ``export_figure`` expects, so every command that offers these flags
+    builds the dict the same way. Returns None if none of pdf/png/svg were
+    requested (nothing for ``export_figure`` to do).
+    """
+    cfg: dict = {}
+    if pdf:
+        cfg["pdf"] = True
+    if png:
+        cfg["png"] = True
+    if svg:
+        cfg["svg"] = True
+    if paper:
+        cfg["paper"] = paper
+    if cfg:
+        cfg["dpi"] = dpi
+    return cfg or None
+
+
 def export_matrices(
     matrices: List[pd.DataFrame],
     labels: List[str],

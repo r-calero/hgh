@@ -49,9 +49,15 @@ def build(
         help="Tint each meso topic's row (tick) label with its macro area's color instead of the "
              "default black. Purely cosmetic -- does not affect cell colors or values.",
     ),
+    pdf: bool = typer.Option(False, help="Also export a PDF alongside the HTML (same file stem). Requires -o/--output and `pip install hgh[export]`."),
+    png: bool = typer.Option(False, help="Also export a PNG."),
+    svg: bool = typer.Option(False, help="Also export an SVG."),
+    paper: Optional[str] = typer.Option(None, help="Paper size preset for static export, e.g. 'a4-landscape', 'letter', 'double-column'. Default: the figure's own pixel size."),
+    dpi: int = typer.Option(150, help="DPI used together with --paper to compute pixel dimensions."),
 ) -> None:
     """Build a single-entity HGH straight from an InCites Research Area export."""
     import pandas as pd
+    from hgh.io.export import build_static_export_cfg, export_figure
     from hgh.io.hierarchy import HierarchyIndex
     from hgh.io.incites.pipeline import load_incites_workbook
     from hgh.viz.figure import plot_hierarchical_heatmap
@@ -61,6 +67,9 @@ def build(
         raise typer.Exit(1)
     if value_mode not in {"absolute", "relative_log"}:
         typer.echo("Error: --value-mode must be absolute or relative_log.")
+        raise typer.Exit(1)
+    if (pdf or png or svg) and output is None:
+        typer.echo("Error: --pdf/--png/--svg require -o/--output (static export needs a file stem to name from).")
         raise typer.Exit(1)
 
     hierarchy = HierarchyIndex.from_csv(str(taxonomy))
@@ -109,9 +118,8 @@ def build(
         meso_level=ontology_level,
         filter_zero_rows=filter_zero_rows,
         figure_kwargs=figure_kwargs,
-        output_html=output,
-        auto_open=auto_open,
-        return_figure=output is None,
+        output_html=None,
+        return_figure=True,
         value_mode=value_mode,
         relative_baseline=relative_baseline,
         relative_log_base=relative_log_base,
@@ -119,9 +127,9 @@ def build(
         relative_baseline_label=relative_baseline_label,
     )
 
-    if output is None:
-        fig.show()
-    else:
+    export_cfg = build_static_export_cfg(pdf=pdf, png=png, svg=svg, paper=paper, dpi=dpi)
+    export_figure(fig, export_cfg, html_path=output, auto_open=auto_open, show=output is None)
+    if output is not None:
         typer.echo(f"  saved: {output}")
 
 
@@ -213,8 +221,14 @@ def compare(
     period_start: Optional[str] = typer.Option(None, help="First year to include"),
     period_end: Optional[str] = typer.Option(None, help="Last year to include"),
     auto_open: bool = typer.Option(False, help="Open HTML in browser after saving"),
+    pdf: bool = typer.Option(False, help="Also export a PDF alongside the HTML (same file stem). Requires -o/--output and `pip install hgh[export]`."),
+    png: bool = typer.Option(False, help="Also export a PNG."),
+    svg: bool = typer.Option(False, help="Also export an SVG."),
+    paper: Optional[str] = typer.Option(None, help="Paper size preset for static export, e.g. 'a4-landscape', 'letter', 'double-column'. Default: the figure's own pixel size."),
+    dpi: int = typer.Option(150, help="DPI used together with --paper to compute pixel dimensions."),
 ) -> None:
     """Build a two-entity HGH comparison (with delta panel) from two InCites exports."""
+    from hgh.io.export import build_static_export_cfg
     from hgh.io.incites.pipeline import build_hgh_incites_comparison
 
     if ontology_level not in {"macro", "meso", "micro"}:
@@ -229,9 +243,13 @@ def compare(
     if (delta_zmin is None) != (delta_zmax is None):
         typer.echo("Error: --delta-zmin and --delta-zmax must be given together.")
         raise typer.Exit(1)
+    if (pdf or png or svg) and output is None:
+        typer.echo("Error: --pdf/--png/--svg require -o/--output (static export needs a file stem to name from).")
+        raise typer.Exit(1)
 
     panel_range = (panel_zmin, panel_zmax) if panel_zmin is not None else None
     delta_range = (delta_zmin, delta_zmax) if delta_zmin is not None else None
+    export_cfg = build_static_export_cfg(pdf=pdf, png=png, svg=svg, paper=paper, dpi=dpi)
 
     build_hgh_incites_comparison(
         left_path=left,
@@ -255,6 +273,7 @@ def compare(
         period_start=period_start,
         period_end=period_end,
         out_html=output,
+        export=export_cfg,
         auto_open=auto_open,
         show=output is None,
     )
@@ -287,11 +306,17 @@ def evolution_trend_cmd(
     output: Path = typer.Option(..., "-o", "--output", help="Output CSV path (period, both entities, ratio, delta)"),
     plot: Optional[Path] = typer.Option(None, help="Also save an HTML line chart to this path"),
     plot_mode: str = typer.Option("ratio", help="Which column to plot: 'ratio' or 'delta' (see --agg)"),
+    pdf: bool = typer.Option(False, help="With --plot, also export a PDF alongside the HTML (same file stem)."),
+    png: bool = typer.Option(False, help="With --plot, also export a PNG."),
+    svg: bool = typer.Option(False, help="With --plot, also export an SVG."),
+    paper: Optional[str] = typer.Option(None, help="Paper size preset for static export, e.g. 'a4-landscape', 'letter'. Default: the figure's own pixel size."),
+    dpi: int = typer.Option(150, help="DPI used together with --paper to compute pixel dimensions."),
 ) -> None:
     """Collapse one indicator's topic x year matrix to a single aggregate series
     per entity (sum or mean across topics) and compare the two entities year by
     year -- e.g. total production or mean CNCI, BRICS vs G7, as one trend line."""
     from hgh.io.incites.pipeline import evolution_trend
+    from hgh.io.export import build_static_export_cfg, export_figure
 
     if ontology_level not in {"macro", "meso", "micro"}:
         typer.echo("Error: --ontology-level must be macro, meso, or micro.")
@@ -301,6 +326,9 @@ def evolution_trend_cmd(
         raise typer.Exit(1)
     if plot_mode not in {"ratio", "delta"}:
         typer.echo("Error: --plot-mode must be ratio or delta.")
+        raise typer.Exit(1)
+    if (pdf or png or svg) and plot is None:
+        typer.echo("Error: --pdf/--png/--svg require --plot (static export needs a file stem to name from).")
         raise typer.Exit(1)
 
     df = evolution_trend(
@@ -317,5 +345,8 @@ def evolution_trend_cmd(
     if plot is not None:
         from hgh.analytics.delta import plot_evolution_trend
         plot.parent.mkdir(parents=True, exist_ok=True)
-        plot_evolution_trend(df, left_label, right_label, mode=plot_mode, output_path=plot)
+        fig = plot_evolution_trend(df, left_label, right_label, mode=plot_mode, output_path=plot)
         typer.echo(f"  saved: {plot}")
+        export_cfg = build_static_export_cfg(pdf=pdf, png=png, svg=svg, paper=paper, dpi=dpi)
+        if export_cfg:
+            export_figure(fig, export_cfg, html_path=plot, auto_open=False, show=False)
