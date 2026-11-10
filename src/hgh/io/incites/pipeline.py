@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Optional, Union
+from typing import Dict, List, Optional, Tuple, Union
 
 import numpy as np
 import plotly.graph_objects as go
@@ -315,3 +315,121 @@ def evolution_trend(
     df["ratio"] = df[left_label] / df[right_label]
     df["delta"] = df[left_label] - df[right_label]
     return df
+
+
+# ---- live multi-entity delta (no precomputed matrix CSVs required) ----
+
+def compute_live_delta(
+    left_path: Union[str, Path],
+    right_path: Union[str, Path],
+    left_label: str,
+    right_label: str,
+    indicator: str,
+    taxonomy: Union[str, Path],
+    *,
+    ontology_level: OntologyLevel = "meso",
+    threshold: float = 0.01,
+):
+    """
+    Build a DeltaAnalyzer for one indicator directly from two InCites
+    exports, without an intermediate matrix CSV round-trip.
+
+    Reads both entities through the same taxonomy-reindexed path as
+    evolution_trend() (evolution_matrix(normalization_mode="raw")), then
+    hands the two matrices straight to DeltaAnalyzer -- equivalent to
+    running `hgh analytics delta --ct1 ... --ct2 ...` after having
+    separately exported each matrix to CSV, minus that export/reload step.
+    """
+    from hgh.analytics.delta import DeltaAnalyzer
+
+    hierarchy = HierarchyIndex.from_csv(str(taxonomy))
+
+    def _matrix(path: Union[str, Path], label: str) -> pd.DataFrame:
+        wb = load_incites_workbook(
+            path, entity_label=label, indicator=indicator,
+            ontology_level=ontology_level, taxonomy=taxonomy,
+        )
+        return wb.evolution_matrix(
+            hierarchy=hierarchy,
+            leaf_level_in_data=ontology_level,
+            target_level=ontology_level,
+            kind="production",
+            normalization_mode="raw",
+        )
+
+    left_mat = _matrix(left_path, left_label)
+    right_mat = _matrix(right_path, right_label)
+    return DeltaAnalyzer(left_mat, right_mat, left_label, right_label, threshold)
+
+
+def resolve_entity_pairs(
+    entities: Dict[str, str],
+    reference_entity: Optional[str] = None,
+) -> List[Tuple[str, str]]:
+    """
+    Resolve N entity labels into (left, right) comparison pairs.
+
+    reference_entity=None: every combination of the given entities, C(N, 2)
+    pairs, oriented by the order `entities` was given.
+    reference_entity="X": only pairs (X, other) for every other entity, X
+    always on the left -- N-1 pairs, not C(N, 2). Pairs not involving X
+    (e.g. a "G7 vs Complement" pair when X="BRICS") are excluded, not
+    reordered.
+    """
+    if len(entities) < 2:
+        raise ValueError("resolve_entity_pairs needs at least 2 entities")
+    if reference_entity is not None and reference_entity not in entities:
+        raise ValueError(
+            f"reference_entity={reference_entity!r} is not one of the given "
+            f"entities: {list(entities)}"
+        )
+
+    labels = list(entities.keys())
+    if reference_entity is not None:
+        return [(reference_entity, other) for other in labels if other != reference_entity]
+
+    import itertools
+    return list(itertools.combinations(labels, 2))
+
+
+def collect_live_delta_data(
+    entities: Dict[str, str],
+    indicators: Dict[str, str],
+    taxonomy: Union[str, Path],
+    *,
+    reference_entity: Optional[str] = None,
+    ontology_level: OntologyLevel = "meso",
+    threshold: float = 0.01,
+) -> Dict[str, Dict[str, dict]]:
+    """
+    Live equivalent of combine_dominance_data(), computed directly from
+    InCites exports instead of from `hgh analytics delta --output DIR`
+    results on disk.
+
+    entities: {label: incites_csv_path}.
+    indicators: {display_name: incites_column}.
+
+    Returns {indicator_label: {pair_label: {"by_period": df, "ct1_label":
+    str, "ct2_label": str}}} -- indicator stays the outer/panel key, same
+    convention as combine_dominance_data, with pair as the new inner
+    dimension (where that function's single implicit pair sits). Consumed
+    by hgh.analytics.delta.plot_combined_mean_delta_grid_by_pair.
+    """
+    pairs = resolve_entity_pairs(entities, reference_entity)
+
+    data: Dict[str, Dict[str, dict]] = {}
+    for indicator_label, indicator_col in indicators.items():
+        pair_entries: Dict[str, dict] = {}
+        for left, right in pairs:
+            analyzer = compute_live_delta(
+                entities[left], entities[right], left, right, indicator_col,
+                taxonomy, ontology_level=ontology_level, threshold=threshold,
+            )
+            pair_entries[f"{left} - {right}"] = {
+                "by_period": analyzer.dominance_by_period(),
+                "ct1_label": left,
+                "ct2_label": right,
+            }
+        data[indicator_label] = pair_entries
+
+    return data

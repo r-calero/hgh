@@ -491,56 +491,151 @@ def compare(
 @app.command("combined-trend")
 def combined_trend(
     inputs: List[str] = typer.Option(
-        ..., "--input",
-        help="One per indicator, as LABEL=DIR where DIR is an `hgh analytics delta --output` "
-             "directory (e.g. --input CNCI=outputs/world_groups/delta/cnci). Repeat for each "
-             "indicator to include.",
+        [], "--input",
+        help="Directory mode: one per indicator, as LABEL=DIR where DIR is an `hgh analytics "
+             "delta --output` directory (e.g. --input CNCI=outputs/world_groups/delta/cnci). "
+             "Repeat for each indicator. Mutually exclusive with the --entity-* / --indicator-* "
+             "live-mode options below.",
     ),
     show_macro: bool = typer.Option(
         False, "--show-macro/--no-show-macro",
-        help="Also draw each panel's per-macro-area lines. Requires every selected indicator's "
-             "directory to have dominance_by_macro_period.csv (rerun `hgh analytics delta "
-             "--by-macro-trend` for any that don't).",
+        help="Directory mode only. Also draw each panel's per-macro-area lines. Requires every "
+             "selected indicator's directory to have dominance_by_macro_period.csv (rerun `hgh "
+             "analytics delta --by-macro-trend` for any that don't).",
     ),
     tab10_colors: bool = typer.Option(
         False, "--tab10-colors/--no-tab10-colors",
-        help="Only relevant with --show-macro. Same choice as `delta --tab10-colors`: default "
-             "(off) matches the HGH heatmaps' macro colors; on uses the flatly-categorical tab10 palette.",
+        help="With --show-macro (directory mode) or in live mode (where it colors pairs instead "
+             "of macros): default (off) matches the toolkit's tuned identity colors; on uses the "
+             "flatly-categorical tab10 palette.",
+    ),
+    entity_path: List[Path] = typer.Option(
+        [], "--entity-path",
+        help="Live mode: InCites export CSV (repeat per entity, at least 2). Computed directly "
+             "from these exports, no `hgh analytics delta --output` step needed first. Mutually "
+             "exclusive with --input.",
+    ),
+    entity_label: List[str] = typer.Option(
+        [], "--entity-label", help="Live mode: entity name, same order as --entity-path.",
+    ),
+    indicator_name: List[str] = typer.Option(
+        [], "--indicator-name", help="Live mode: display name for an indicator panel (repeat).",
+    ),
+    indicator_column: List[str] = typer.Option(
+        [], "--indicator-column",
+        help="Live mode: InCites column for that indicator, same order as --indicator-name.",
+    ),
+    taxonomy: Optional[Path] = typer.Option(
+        None, "--taxonomy", help="Live mode: taxonomy CSV with macro,meso,micro columns (required).",
+    ),
+    reference_entity: Optional[str] = typer.Option(
+        None, help="Live mode: anchor every comparison to this entity (N-1 pairs). "
+                   "Omit for all C(N,2) pairs.",
+    ),
+    ontology_level: str = typer.Option(
+        "meso", help="Live mode: level the exports are aggregated at: macro | meso | micro.",
     ),
     output: Path = typer.Option(..., "-o", "--output", help="Output HTML path for the mean-delta small multiples"),
-    output_share: Path = typer.Option(..., "--output-share", help="Output HTML path for the share-of-topics-led small multiples"),
+    output_share: Optional[Path] = typer.Option(
+        None, "--output-share",
+        help="Output HTML path for the share-of-topics-led small multiples. Directory mode only "
+             "-- live mode compares more than two entities at once, where a single shared/G7-style "
+             "share breakdown isn't defined per pair the same way; omit it in live mode.",
+    ),
     pdf: bool = typer.Option(False, help="Also export every figure this command produces as PDF (same file stem as its HTML)."),
     png: bool = typer.Option(False, help="Also export every figure as PNG."),
     svg: bool = typer.Option(False, help="Also export every figure as SVG."),
     paper: Optional[str] = typer.Option(None, help="Paper size preset for static export, e.g. 'a4-landscape', 'letter'. Applies to all figures from this run. Default: each figure's own pixel size."),
     dpi: int = typer.Option(150, help="DPI used together with --paper to compute pixel dimensions."),
 ) -> None:
-    """Combine several already-run `hgh analytics delta` results into two small-multiples
-    pages -- one indicator per panel, each with its own scale -- so multiple indicators'
-    convergence can be compared side by side on one image instead of opening each separately."""
-    from hgh.analytics.delta import combine_dominance_data, plot_combined_mean_delta_grid, plot_combined_share_grid
+    """Combine either several already-run `hgh analytics delta` results (directory mode) or N
+    InCites exports compared live (live mode) into small-multiples pages -- one indicator per
+    panel, each with its own scale -- so multiple indicators' convergence can be compared side
+    by side on one image instead of opening each separately. Directory mode overlays one fixed
+    pair's macro-area breakdown per panel (--show-macro); live mode instead overlays one line
+    per entity pair per panel, for comparing N entities (e.g. BRICS, G7, Complement) at once."""
     from hgh.io.export import build_static_export_cfg, export_figure
 
+    live_mode = bool(entity_path or entity_label or indicator_name or indicator_column)
+    dir_mode = bool(inputs)
+
+    if live_mode and dir_mode:
+        typer.echo("Error: --input (directory mode) and --entity-path/--indicator-name (live mode) are mutually exclusive.")
+        raise typer.Exit(1)
+    if not live_mode and not dir_mode:
+        typer.echo("Error: provide either --input (directory mode) or --entity-path + --indicator-name (live mode).")
+        raise typer.Exit(1)
+
     export_cfg = build_static_export_cfg(pdf=pdf, png=png, svg=svg, paper=paper, dpi=dpi)
-
-    parsed: dict = {}
-    for item in inputs:
-        if "=" not in item:
-            typer.echo(f"Error: --input '{item}' must be in LABEL=DIR form.")
-            raise typer.Exit(1)
-        label, d = item.split("=", 1)
-        parsed[label] = d
-
-    data = combine_dominance_data(parsed)
-
     output.parent.mkdir(parents=True, exist_ok=True)
-    fig = plot_combined_mean_delta_grid(data, show_macro=show_macro, use_tab10=tab10_colors, output_path=output)
+
+    if dir_mode:
+        from hgh.analytics.delta import combine_dominance_data, plot_combined_mean_delta_grid, plot_combined_share_grid
+
+        if output_share is None:
+            typer.echo("Error: --output-share is required in directory mode.")
+            raise typer.Exit(1)
+
+        parsed: dict = {}
+        for item in inputs:
+            if "=" not in item:
+                typer.echo(f"Error: --input '{item}' must be in LABEL=DIR form.")
+                raise typer.Exit(1)
+            label, d = item.split("=", 1)
+            parsed[label] = d
+
+        data = combine_dominance_data(parsed)
+
+        fig = plot_combined_mean_delta_grid(data, show_macro=show_macro, use_tab10=tab10_colors, output_path=output)
+        typer.echo(f"  saved: {output}")
+        if export_cfg:
+            export_figure(fig, export_cfg, html_path=output, auto_open=False, show=False)
+
+        output_share.parent.mkdir(parents=True, exist_ok=True)
+        fig = plot_combined_share_grid(data, output_path=output_share)
+        typer.echo(f"  saved: {output_share}")
+        if export_cfg:
+            export_figure(fig, export_cfg, html_path=output_share, auto_open=False, show=False)
+        return
+
+    # live mode
+    from hgh.analytics.delta import plot_combined_mean_delta_grid_by_pair
+    from hgh.io.incites.pipeline import collect_live_delta_data
+
+    if len(entity_path) != len(entity_label):
+        typer.echo(f"Error: {len(entity_path)} --entity-path(s) but {len(entity_label)} --entity-label(s). They must match.")
+        raise typer.Exit(1)
+    if len(entity_path) < 2:
+        typer.echo("Error: provide at least 2 entities to compare.")
+        raise typer.Exit(1)
+    if len(indicator_name) != len(indicator_column):
+        typer.echo(f"Error: {len(indicator_name)} --indicator-name(s) but {len(indicator_column)} --indicator-column(s). They must match.")
+        raise typer.Exit(1)
+    if len(indicator_name) == 0:
+        typer.echo("Error: provide at least 1 --indicator-name/--indicator-column pair.")
+        raise typer.Exit(1)
+    if taxonomy is None:
+        typer.echo("Error: --taxonomy is required in live mode.")
+        raise typer.Exit(1)
+    if ontology_level not in {"macro", "meso", "micro"}:
+        typer.echo("Error: --ontology-level must be macro, meso, or micro.")
+        raise typer.Exit(1)
+    if show_macro:
+        typer.echo("Error: --show-macro is directory-mode only (mixing per-macro and per-pair lines in one panel isn't readable).")
+        raise typer.Exit(1)
+    if output_share is not None:
+        typer.echo("Error: --output-share is directory-mode only; live mode has no per-pair share breakdown.")
+        raise typer.Exit(1)
+
+    entities = {lbl: str(path) for path, lbl in zip(entity_path, entity_label)}
+    indicators = dict(zip(indicator_name, indicator_column))
+
+    data = collect_live_delta_data(
+        entities, indicators, str(taxonomy),
+        reference_entity=reference_entity, ontology_level=ontology_level,
+    )
+
+    fig = plot_combined_mean_delta_grid_by_pair(data, use_tab10=tab10_colors, output_path=output)
     typer.echo(f"  saved: {output}")
     if export_cfg:
         export_figure(fig, export_cfg, html_path=output, auto_open=False, show=False)
-
-    output_share.parent.mkdir(parents=True, exist_ok=True)
-    fig = plot_combined_share_grid(data, output_path=output_share)
-    typer.echo(f"  saved: {output_share}")
-    if export_cfg:
-        export_figure(fig, export_cfg, html_path=output_share, auto_open=False, show=False)

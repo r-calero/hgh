@@ -782,6 +782,79 @@ def plot_combined_mean_delta_grid(
     return fig
 
 
+def plot_combined_mean_delta_grid_by_pair(
+    data: Dict[str, Dict[str, dict]],
+    use_tab10: bool = False,
+    output_path: Optional[Path] = None,
+) -> go.Figure:
+    """
+    Small multiples of "mean delta over time", one panel per indicator
+    (same layout as plot_combined_mean_delta_grid), but overlaying one line
+    per entity pair instead of one line per macro area -- for comparing
+    several entities (e.g. BRICS, G7, Complement) across indicators rather
+    than one fixed pair's macro breakdown. These are two different
+    breakdown axes and are kept as separate functions rather than merged
+    into one with both options: a panel with both per-macro and per-pair
+    lines stops being readable (up to 10 macros times 3+ pairs in one
+    subplot), so this function intentionally has no by_macro option.
+
+    data: output of hgh.io.incites.pipeline.collect_live_delta_data() --
+    {indicator_label: {pair_label: {"by_period": df, "ct1_label": str,
+    "ct2_label": str}}}. Pair color is assigned by each pair's position in
+    the first indicator's pair ordering (Python dict insertion order),
+    kept consistent across every panel.
+
+    use_tab10: see plot_delta_trend's use_tab10 -- same tuned-toolkit-vs-
+    tab10 choice, applied identically across all panels and pairs.
+    """
+    from plotly.subplots import make_subplots
+
+    indicator_labels = list(data.keys())
+    if not indicator_labels:
+        raise ValueError("data is empty -- no indicators to plot")
+
+    pair_labels = list(next(iter(data.values())).keys())
+    if use_tab10:
+        pair_color = {p: TAB10_PALETTE[i % len(TAB10_PALETTE)] for i, p in enumerate(pair_labels)}
+    else:
+        pair_color = {p: color_for_position(i) for i, p in enumerate(pair_labels)}
+
+    rows, cols = _grid_shape(len(indicator_labels))
+    fig = make_subplots(
+        rows=rows, cols=cols, subplot_titles=indicator_labels,
+        shared_xaxes=True, vertical_spacing=0.12, horizontal_spacing=0.06,
+    )
+
+    for i, indicator_label in enumerate(indicator_labels):
+        r, c = divmod(i, cols)
+        r, c = r + 1, c + 1
+        is_first_panel = (i == 0)
+
+        fig.add_hline(y=0, line_dash="dash", line_color="#999999", row=r, col=c)
+
+        for pair_label in pair_labels:
+            entry = data[indicator_label][pair_label]
+            df = entry["by_period"]
+            fig.add_trace(go.Scatter(
+                x=df["period"], y=df["mean_delta"], mode="lines+markers", name=pair_label,
+                line=dict(color=pair_color[pair_label], width=2.2), marker=dict(size=4),
+                legendgroup=f"pair-{pair_label}", showlegend=is_first_panel,
+            ), row=r, col=c)
+
+        fig.update_yaxes(title_text="mean delta", row=r, col=c)
+        fig.update_xaxes(title_text="Period", row=r, col=c)
+
+    fig.update_layout(
+        title=dict(text="Mean delta over time, by indicator", x=0.5),
+        height=380 * rows + 80, width=460 * cols,
+        margin=dict(l=60, r=40, t=90, b=60),
+        legend=dict(title="Pair", orientation="h", yanchor="bottom", y=1.02, xanchor="center", x=0.5),
+    )
+
+    write_html(fig, output_path)
+    return fig
+
+
 def plot_combined_share_grid(
     data: Dict[str, dict],
     output_path: Optional[Path] = None,
