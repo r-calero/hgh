@@ -18,6 +18,10 @@ def temporal(
     threshold: float = typer.Option(0.05, help="Active threshold"),
     pivot_threshold: float = typer.Option(20.0, help="Pivot threshold %"),
     wave_min: int = typer.Option(3, help="Min entries for wave"),
+    trend_threshold: float = typer.Option(
+        0.005, help="Slope beyond which a row is labelled increasing/decreasing. "
+                    "Matrix units per period in absolute mode; % of the row mean per period in relative mode."),
+    trend_mode: str = typer.Option("absolute", help="absolute | relative (see --trend-threshold)"),
     pdf: bool = typer.Option(False, help="Also export every figure this command produces as PDF (same file stem as its HTML)."),
     png: bool = typer.Option(False, help="Also export every figure as PNG."),
     svg: bool = typer.Option(False, help="Also export every figure as SVG."),
@@ -54,6 +58,8 @@ def temporal(
         active_threshold=threshold,
         pivot_threshold_pct=pivot_threshold,
         wave_min_entries=wave_min,
+        trend_threshold=trend_threshold,
+        trend_mode=trend_mode,
     )
 
     metrics = analyzer.aggregate_metrics()
@@ -318,6 +324,10 @@ def compare(
     row_level: str = typer.Option("meso", help="Row-level grouping column"),
     threshold: float = typer.Option(0.05, help="Active threshold"),
     core_threshold: float = typer.Option(0.5, help="Core persistence threshold"),
+    trend_threshold: float = typer.Option(
+        0.005, help="Slope beyond which a topic is labelled increasing/decreasing. "
+                    "Matrix units per period in absolute mode; % of the row mean per period in relative mode."),
+    trend_mode: str = typer.Option("absolute", help="absolute | relative (see --trend-threshold)"),
     pdf: bool = typer.Option(False, help="Also export every figure this command produces as PDF (same file stem as its HTML)."),
     png: bool = typer.Option(False, help="Also export every figure as PNG."),
     svg: bool = typer.Option(False, help="Also export every figure as SVG."),
@@ -382,6 +392,8 @@ def compare(
                 mat,
                 ct_label=lbl,
                 active_threshold=threshold,
+                trend_threshold=trend_threshold,
+                trend_mode=trend_mode,
             )
             t_metrics = t_analyzer.aggregate_metrics()
 

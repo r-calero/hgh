@@ -12,8 +12,24 @@ from scipy import stats
 from hgh.io.export import write_html
 
 
+TREND_MODES = ("absolute", "relative")
+
+
 class TemporalDynamicsAnalyzer:
-    """Analyzes temporal dynamics in a CT evolution matrix."""
+    """Analyzes temporal dynamics in a CT evolution matrix.
+
+    trend_threshold / trend_mode control how compute_trends() labels each
+    row as increasing, decreasing or stable:
+
+    - "absolute" (default): compares the OLS slope, in matrix units per
+      period, against +/- trend_threshold. Default 0.005 suits matrices in
+      the 0-1 range.
+    - "relative": compares the slope as a percentage of the row's mean value
+      per period (100 * slope / mean) against +/- trend_threshold, e.g. 1.0
+      for "1% of its mean per period". Useful when rows differ in scale, such
+      as raw counts or shares. Rows with a mean <= 0 get NaN and are labelled
+      stable.
+    """
 
     def __init__(
         self,
@@ -22,12 +38,21 @@ class TemporalDynamicsAnalyzer:
         active_threshold: float = 0.05,
         pivot_threshold_pct: float = 20.0,
         wave_min_entries: int = 3,
+        trend_threshold: float = 0.005,
+        trend_mode: str = "absolute",
     ):
+        if trend_mode not in TREND_MODES:
+            raise ValueError(f"trend_mode must be one of {TREND_MODES}, got {trend_mode!r}")
+        if trend_threshold < 0:
+            raise ValueError(f"trend_threshold must be >= 0, got {trend_threshold}")
+
         self.matrix = matrix.copy()
         self.ct_label = ct_label
         self.active_threshold = active_threshold
         self.pivot_threshold_pct = pivot_threshold_pct
         self.wave_min_entries = wave_min_entries
+        self.trend_threshold = trend_threshold
+        self.trend_mode = trend_mode
 
         self.meso_topics = list(matrix.index)
         self.periods = list(matrix.columns)
@@ -164,7 +189,15 @@ class TemporalDynamicsAnalyzer:
         return pd.DataFrame(waves)
 
     def compute_trends(self) -> pd.DataFrame:
-        """Compute linear trends for all meso topics."""
+        """Compute linear (OLS) trends for all meso topics.
+
+        Periods are mapped to x = 0, 1, ..., n-1. Besides slope and R², each
+        row carries the fitted intercept (value at the first period), the
+        two-sided p-value of the slope, and relative_slope (100 * slope /
+        row mean, NaN when the mean is <= 0). trend_direction follows
+        trend_mode / trend_threshold (see the class docstring). A constant
+        row gets slope 0, R² 0, intercept equal to its value and p-value NaN.
+        """
         records = []
         x = np.arange(len(self.periods))
 
@@ -172,15 +205,22 @@ class TemporalDynamicsAnalyzer:
             y = self.matrix.loc[meso].values.astype(float)
 
             if len(x) >= 2 and np.std(y) > 0:
-                slope, _, r_value, _, _ = stats.linregress(x, y)
-                r_squared = r_value ** 2
+                fit = stats.linregress(x, y)
+                slope, intercept = fit.slope, fit.intercept
+                r_squared, p_value = fit.rvalue ** 2, fit.pvalue
             else:
                 slope = 0.0
+                intercept = float(y[0]) if len(y) else 0.0
                 r_squared = 0.0
+                p_value = np.nan
 
-            if slope > 0.005:
+            mean = float(y.mean()) if len(y) else 0.0
+            relative_slope = 100.0 * slope / mean if mean > 0 else np.nan
+
+            score = slope if self.trend_mode == "absolute" else relative_slope
+            if score > self.trend_threshold:
                 trend_direction = "increasing"
-            elif slope < -0.005:
+            elif score < -self.trend_threshold:
                 trend_direction = "decreasing"
             else:
                 trend_direction = "stable"
@@ -193,6 +233,9 @@ class TemporalDynamicsAnalyzer:
                 "start_value": float(y[0]),
                 "end_value": float(y[-1]),
                 "total_change": float(y[-1] - y[0]),
+                "intercept": float(intercept),
+                "p_value": float(p_value),
+                "relative_slope": float(relative_slope),
             })
 
         return pd.DataFrame(records).sort_values("slope", ascending=False)

@@ -186,6 +186,8 @@ def run_temporal_analysis(
     active_threshold: float = 0.05,
     pivot_threshold_pct: float = 20.0,
     wave_min_entries: int = 3,
+    trend_threshold: float = 0.005,
+    trend_mode: str = "absolute",
     output_dir: Optional[Union[str, Path]] = None,
 ) -> Dict[str, pd.DataFrame]:
     """
@@ -201,7 +203,7 @@ def run_temporal_analysis(
         Evolution matrix with meso topics as index and periods as columns.
     ct_label:
         Label for the corpus/technology being analyzed.
-    active_threshold, pivot_threshold_pct, wave_min_entries:
+    active_threshold, pivot_threshold_pct, wave_min_entries, trend_threshold, trend_mode:
         Parameters forwarded to TemporalDynamicsAnalyzer.
     output_dir:
         Directory for pivot_years.csv, adoption_waves.csv, trends.csv,
@@ -225,6 +227,8 @@ def run_temporal_analysis(
         active_threshold=active_threshold,
         pivot_threshold_pct=pivot_threshold_pct,
         wave_min_entries=wave_min_entries,
+        trend_threshold=trend_threshold,
+        trend_mode=trend_mode,
     )
 
     data: Dict[str, pd.DataFrame] = {
@@ -410,6 +414,8 @@ def run_compare_analysis(
     row_level: str = "meso",
     active_threshold: float = 0.05,
     core_persistence_threshold: float = 0.5,
+    trend_threshold: float = 0.005,
+    trend_mode: str = "absolute",
     output_dir: Optional[Union[str, Path]] = None,
 ) -> Dict[str, "pd.DataFrame"]:
     """
@@ -433,6 +439,9 @@ def run_compare_analysis(
         Coverage threshold below which a topic is considered inactive.
     core_persistence_threshold:
         Minimum persistence ratio to classify a topic as core.
+    trend_threshold, trend_mode:
+        Forwarded to TemporalDynamicsAnalyzer; control the increasing /
+        decreasing / stable labels of compute_trends().
     output_dir:
         When given, writes all CSVs and HTML charts to this directory.
 
@@ -481,7 +490,10 @@ def run_compare_analysis(
         summary["corpus"] = lbl
         persist_frames.append(summary)
 
-        t_analyzer = TemporalDynamicsAnalyzer(mat, ct_label=lbl, active_threshold=active_threshold)
+        t_analyzer = TemporalDynamicsAnalyzer(
+            mat, ct_label=lbl, active_threshold=active_threshold,
+            trend_threshold=trend_threshold, trend_mode=trend_mode,
+        )
         metrics_rows.append({"corpus": lbl, **p_analyzer.aggregate_metrics(), **t_analyzer.aggregate_metrics()})
 
         trends = t_analyzer.compute_trends().copy()
