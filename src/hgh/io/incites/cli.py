@@ -19,7 +19,18 @@ def build(
     indicator: str = typer.Option(..., help="InCites column to visualize, e.g. 'Category Normalized Citation Impact'"),
     taxonomy: Path = typer.Option(..., help="Taxonomy CSV with macro,meso,micro columns"),
     ontology_level: str = typer.Option("meso", help="Level the export rows are aggregated at: macro | meso | micro"),
-    normalization: str = typer.Option("raw", help="Normalization mode (use 'raw' for already-normalized indicators like CNCI)"),
+    normalization: str = typer.Option(
+        "raw",
+        help="Normalization mode (use 'raw' for already-normalized indicators like CNCI). "
+             "'world_baseline' divides each year by the export's baseline row for the same "
+             "indicator (see --baseline-name), so 1.0 = world level in every year. "
+             "'period_share' divides each year by its total over all topics (share of the "
+             "entity's output; for counts such as 'Web of Science Documents').",
+    ),
+    baseline_name: str = typer.Option(
+        "Global Baseline",
+        help="world_baseline only: reference row to divide by ('Global Baseline' or 'Baseline for All Items').",
+    ),
     value_mode: str = typer.Option(
         "absolute",
         help=(
@@ -60,8 +71,16 @@ def build(
     from hgh.io.export import build_static_export_cfg, export_figure
     from hgh.io.hierarchy import HierarchyIndex
     from hgh.io.incites.pipeline import load_incites_workbook
+    from hgh.io.incites.reader import BASELINE_NAMES, load_incites_baseline
     from hgh.viz.figure import plot_hierarchical_heatmap
 
+    world_baseline = normalization == "world_baseline"
+    if normalization == "baseline":
+        typer.echo("Error: use --normalization world_baseline (the reference values are read from the export).")
+        raise typer.Exit(1)
+    if world_baseline and baseline_name not in BASELINE_NAMES:
+        typer.echo(f"Error: --baseline-name must be one of {sorted(BASELINE_NAMES)}.")
+        raise typer.Exit(1)
     if ontology_level not in {"macro", "meso", "micro"}:
         typer.echo("Error: --ontology-level must be macro, meso, or micro.")
         raise typer.Exit(1)
@@ -79,13 +98,18 @@ def build(
         ontology_level=ontology_level, taxonomy=taxonomy,
     )
 
+    baseline = (load_incites_baseline(source, indicator, baseline_name=baseline_name)
+                if world_baseline else None)
     mat = wb.evolution_matrix(
         hierarchy=hierarchy,
         leaf_level_in_data=ontology_level,
         target_level=ontology_level,
         kind="production",
-        normalization_mode=normalization,
+        normalization_mode="baseline" if world_baseline else normalization,
+        baseline=baseline,
     )
+    if world_baseline:
+        typer.echo(f"  divided by '{baseline_name}' {indicator} per year (1.0 = world level)")
     mat = trim_periods(mat, period_start, period_end)
 
     if export_matrix is not None:

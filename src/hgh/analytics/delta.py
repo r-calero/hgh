@@ -3,6 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Tuple, Union
 
+import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
 
@@ -405,6 +406,61 @@ class DeltaAnalyzer:
             df = df.sort_values("abs_delta", ascending=False)
 
         return df.head(n).reset_index(drop=True)
+
+    def gap_trends(self, trend_threshold: float = 0.005, window: int = 5) -> pd.DataFrame:
+        """Linear trend of the CT1 - CT2 gap per meso, and whether it closes.
+
+        Fits delta[meso, t] ~ intercept + slope * t (t = 0..n-1, OLS, via
+        TemporalDynamicsAnalyzer.compute_trends) and compares the fitted gap
+        at the first and last period:
+
+        - "overtaking": the fitted gap changes sign (one CT passes the other);
+        - "converging": the fitted gap narrows without changing sign;
+        - "diverging": otherwise (the fitted gap widens or stays).
+
+        gap_direction labels the gap's own slope with trend_threshold
+        (increasing = moving in CT1's favour). gap_first_window /
+        gap_last_window are the mean gap over the first / last `window`
+        periods, and the *_leads columns count periods where each CT leads
+        by more than tie_threshold (overall and within the last window).
+        """
+        from hgh.analytics.temporal import TemporalDynamicsAnalyzer
+
+        n_periods = self.delta.shape[1]
+        if not 1 <= window <= n_periods:
+            raise ValueError(f"window must be between 1 and {n_periods}, got {window}")
+
+        l1, l2 = self.ct1_label, self.ct2_label
+        fit = TemporalDynamicsAnalyzer(self.delta, trend_threshold=trend_threshold).compute_trends()
+        fit = fit.set_index("meso").loc[self.delta.index]
+
+        start = fit["intercept"]
+        end = fit["intercept"] + fit["slope"] * (n_periods - 1)
+        status = np.where(np.sign(start) != np.sign(end), "overtaking",
+                          np.where(np.abs(end) < np.abs(start), "converging", "diverging"))
+
+        first_cols = list(self.delta.columns[:window])
+        last_cols = list(self.delta.columns[-window:])
+        last_dom = self.dominance[last_cols]
+
+        return pd.DataFrame({
+            "meso": self.delta.index,
+            "gap_slope": fit["slope"].values,
+            "gap_intercept": start.values,
+            "gap_start_fit": start.values,
+            "gap_end_fit": end.values,
+            "gap_r_squared": fit["r_squared"].values,
+            "gap_p_value": fit["p_value"].values,
+            "gap_direction": fit["trend_direction"].values,
+            "convergence": status,
+            "gap_first_window": self.delta[first_cols].mean(axis=1).values,
+            "gap_last_window": self.delta[last_cols].mean(axis=1).values,
+            f"{l1}_leads": (self.dominance == 1).sum(axis=1).values,
+            f"{l2}_leads": (self.dominance == -1).sum(axis=1).values,
+            "ties": (self.dominance == 0).sum(axis=1).values,
+            f"{l1}_leads_last_window": (last_dom == 1).sum(axis=1).values,
+            f"{l2}_leads_last_window": (last_dom == -1).sum(axis=1).values,
+        }).reset_index(drop=True)
 
     def to_long_format(self) -> pd.DataFrame:
         """Convert all matrices to long format for further analysis."""

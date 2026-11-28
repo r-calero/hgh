@@ -24,7 +24,42 @@ NormMode = Literal[
     "impacted_max_row",  # N4: (#impacted in period) / (max #impacted in span) per term
     "raw",               # N5: pass the aggregated value through unscaled (already-normalized indicators, e.g. CNCI)
     "relative_log",      # N6: log(value / relative_baseline) / log(relative_log_base), NaN where no data
+    "period_share",      # N7: each term divided by the sum over all terms in its period (portfolio share)
+    "baseline",          # N8: each period divided by a reference value for that period (e.g. world level)
 ]
+
+
+def normalize_period_share(matrix: pd.DataFrame) -> pd.DataFrame:
+    """
+    Divide every column (period) of a matrix by its sum over all rows, so
+    each value becomes the row's share (0-1) of that period's total.
+    Periods whose total is 0 stay at 0.
+    """
+    denom = matrix.sum(axis=0).replace(0, np.nan)
+    return matrix.div(denom, axis=1).fillna(0.0)
+
+
+def normalize_to_baseline(matrix: pd.DataFrame, baseline: pd.Series) -> pd.DataFrame:
+    """
+    Divide every column (period) of a matrix by that period's reference
+    value, so 1.0 means "equal to the reference" in every period.
+
+    ``baseline`` is indexed by period; labels are compared as strings.
+    Raises if a period has no reference value or a zero/NaN one.
+    """
+    cols = [str(c) for c in matrix.columns]
+    base = baseline.copy()
+    base.index = base.index.astype(str)
+
+    missing = [c for c in cols if c not in base.index]
+    if missing:
+        raise ValueError(f"baseline has no value for period(s): {missing}")
+    values = base.loc[cols].astype(float)
+    bad = values.index[(values == 0) | values.isna()].tolist()
+    if bad:
+        raise ValueError(f"baseline is zero or missing for period(s): {bad}")
+
+    return matrix.div(values.values, axis=1)
 
 
 @dataclass(frozen=True)
@@ -130,11 +165,24 @@ class EvolutionWorkbook:
         drop_all_zero_rows: bool = False,
         relative_baseline: float = 1.0,
         relative_log_base: float = 2.0,
+        baseline: Optional[pd.Series] = None,
     ) -> pd.DataFrame:
         """
         Return a normalized matrix with shape (target_level_terms, periods),
-        values in [0, 1] (except for "raw" and "relative_log", which are left
-        unclipped since they carry an already-normalized, unbounded indicator).
+        values in [0, 1] (except for "raw", "relative_log" and "baseline",
+        which are left unclipped since they carry an unbounded indicator).
+
+        normalization_mode="period_share": each value divided by the sum of
+        its period over all target terms, i.e. the term's share of that
+        period's total (0-1). Meant for additive measures such as document
+        or citation counts, where it removes the overall growth of the
+        entity; it is not meaningful for rates or ratios (CNCI, percentages).
+
+        normalization_mode="baseline": each period divided by
+        ``baseline[period]`` (required), e.g. the world value of the same
+        indicator, so 1.0 means "equal to the reference". Leave already
+        reference-normalized indicators such as CNCI in "raw" instead. See
+        normalize_to_baseline() and hgh.io.incites.load_incites_baseline().
 
         relative_baseline, relative_log_base only apply to
         normalization_mode="relative_log": the matrix becomes
@@ -158,6 +206,8 @@ class EvolutionWorkbook:
 
         if normalization_mode == "auto":
             normalization_mode = "max_row" if depth <= 2 else "coverage"
+        if normalization_mode == "baseline" and baseline is None:
+            raise ValueError("normalization_mode='baseline' requires a baseline series indexed by period")
 
         weight_col = self.count_col if value_field == "count" else self.percent_col
 
@@ -235,6 +285,12 @@ class EvolutionWorkbook:
         elif normalization_mode == "period_max":
             out = self._norm_period_max(mat)
 
+        elif normalization_mode == "period_share":
+            out = normalize_period_share(mat)
+
+        elif normalization_mode == "baseline":
+            out = normalize_to_baseline(mat, baseline)
+
         elif normalization_mode == "impacted_max_row":
             if depth <= 2 or target_level == leaf_level_in_data:
                 raise ValueError(
@@ -282,7 +338,7 @@ class EvolutionWorkbook:
         if drop_all_zero_rows:
             out = out.loc[~(out.sum(axis=1) == 0.0)]
 
-        if normalization_mode in ("raw", "relative_log"):
+        if normalization_mode in ("raw", "relative_log", "baseline"):
             return out
 
         return out.clip(0.0, 1.0)
@@ -504,6 +560,7 @@ class EvolutionWorkbook:
         """N2 alt: divide each period by its maximum across all terms."""
         denom = mat.max(axis=0).replace(0, np.nan)
         return mat.div(denom, axis=1).fillna(0.0)
+
 
     def _norm_impacted_max_row(
         self,

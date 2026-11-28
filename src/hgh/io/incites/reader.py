@@ -117,6 +117,45 @@ def load_incites_topics(
     })
 
 
+def load_incites_baseline(
+    path: Union[str, Path],
+    indicator: str,
+    *,
+    baseline_name: str = "Global Baseline",
+    topic_col: str = "Name",
+    year_col: str = "Publication Year",
+) -> pd.Series:
+    """
+    Return the yearly world reference value of one indicator, read from the
+    baseline rows that load_incites_topics() drops.
+
+    The result is indexed by year as a string (matching evolution matrix
+    columns) and named after the indicator. ``baseline_name`` selects which
+    reference row to use: "Global Baseline" (default) or
+    "Baseline for All Items".
+    """
+    if baseline_name not in BASELINE_NAMES:
+        raise ValueError(f"baseline_name must be one of {sorted(BASELINE_NAMES)}, got {baseline_name!r}")
+
+    path = Path(path)
+    df = pd.read_csv(path, encoding="utf-8-sig")
+    df.columns = [c.strip() for c in df.columns]
+
+    missing = {topic_col, year_col, indicator} - set(df.columns)
+    if missing:
+        raise ValueError(f"{path} is missing columns: {sorted(missing)}")
+
+    rows = df[df[topic_col].astype(str).str.strip() == baseline_name]
+    if rows.empty:
+        raise ValueError(f"{path}: no '{baseline_name}' rows found")
+
+    values = pd.to_numeric(rows[indicator], errors="coerce")
+    series = pd.Series(values.values, index=rows[year_col].astype(str).values, name=indicator)
+    if series.index.duplicated().any():
+        raise ValueError(f"{path}: more than one '{baseline_name}' row for the same year")
+    return series.sort_index()
+
+
 def _canonicalize_to_taxonomy(
     df: pd.DataFrame,
     topic_col: str,

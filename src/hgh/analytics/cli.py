@@ -215,6 +215,16 @@ def delta(
              "tinted with its true identity color. Requires --taxonomy. Off by default; "
              "existing outputs are unchanged either way.",
     ),
+    gap_trends: bool = typer.Option(
+        False, "--gap-trends/--no-gap-trends",
+        help="Also save gap_trends.csv: per meso, the linear trend of the CT1 - CT2 gap and whether "
+             "it is converging, overtaking or diverging, plus periods led by each CT. Off by default.",
+    ),
+    gap_trend_threshold: float = typer.Option(
+        0.005, help="With --gap-trends: gap slope (matrix units per period) beyond which gap_direction "
+                    "is increasing/decreasing."),
+    gap_window: int = typer.Option(
+        5, help="With --gap-trends: number of first/last periods averaged into gap_first_window / gap_last_window."),
     pdf: bool = typer.Option(False, help="Also export every figure this command produces as PDF (same file stem as its HTML)."),
     png: bool = typer.Option(False, help="Also export every figure as PNG."),
     svg: bool = typer.Option(False, help="Also export every figure as SVG."),
@@ -258,6 +268,14 @@ def delta(
     analyzer.dominance_by_meso().to_csv(output / "dominance_by_meso.csv", index=False)
     analyzer.top_differences(100).to_csv(output / "top_differences.csv", index=False)
     analyzer.to_long_format().to_csv(output / "comparison_long.csv", index=False)
+
+    if gap_trends:
+        gt = analyzer.gap_trends(trend_threshold=gap_trend_threshold, window=gap_window)
+        gt.to_csv(output / "gap_trends.csv", index=False)
+        counts = gt["convergence"].value_counts()
+        typer.echo(f"  gap trends: converging {counts.get('converging', 0)}, "
+                   f"overtaking {counts.get('overtaking', 0)}, diverging {counts.get('diverging', 0)}")
+        typer.echo(f"  saved: {output / 'gap_trends.csv'}")
 
     by_macro_period_df = None
     if taxonomy is not None:
@@ -319,7 +337,7 @@ def compare(
     measure: str = typer.Option("impact", "--measure", help="production | impact"),
     output: Path = typer.Option(Path("compare_results"), "-o", "--output",
                                 help="Output directory"),
-    normalization: str = typer.Option("coverage", help="Normalization mode"),
+    normalization: str = typer.Option("coverage", help="Normalization mode: coverage, max_row, max_observed_row, period_max, period_share, impacted_max_row, hill, raw, relative_log"),
     leaf_level: str = typer.Option("micro", help="Leaf level in workbook data"),
     row_level: str = typer.Option("meso", help="Row-level grouping column"),
     threshold: float = typer.Option(0.05, help="Active threshold"),

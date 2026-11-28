@@ -78,7 +78,8 @@ def build_hgh(
         Produces one figure per kind; kind suffix is appended to out_html stem.
         Overrides kind.
     normalization:
-        Normalization mode.  Common values: "coverage", "max_row", "period_max", "hill".
+        Normalization mode.  Common values: "coverage", "max_row", "period_max",
+        "period_share", "hill".
     trace_level:
         Taxonomy column used as the top-level grouping (stacked trace labels).
     row_level:
@@ -335,6 +336,9 @@ def run_delta_analysis(
     taxonomy: Optional[pd.DataFrame] = None,
     macro_col: str = "macro",
     meso_col: str = "meso",
+    gap_trends: bool = False,
+    gap_trend_threshold: float = 0.005,
+    gap_window: int = 5,
     output_dir: Optional[Union[str, Path]] = None,
 ) -> Dict[str, pd.DataFrame]:
     """
@@ -356,6 +360,9 @@ def run_delta_analysis(
         Optional taxonomy DataFrame for macro-level aggregation.
     macro_col, meso_col:
         Column names in taxonomy for macro and meso levels.
+    gap_trends, gap_trend_threshold, gap_window:
+        When gap_trends is True, also compute DeltaAnalyzer.gap_trends()
+        (returned and written as gap_trends).
     output_dir:
         Directory for delta_matrix.csv, dominance_matrix.csv,
         dominance_by_period.csv, dominance_by_meso.csv, top_differences.csv,
@@ -385,6 +392,9 @@ def run_delta_analysis(
         data["dominance_by_macro"] = analyzer.dominance_by_macro(
             taxonomy, macro_col, meso_col
         )
+
+    if gap_trends:
+        data["gap_trends"] = analyzer.gap_trends(trend_threshold=gap_trend_threshold, window=gap_window)
 
     if output_dir is None:
         plot_delta_heatmap(data["delta"], ct1_label, ct2_label, None).show()
